@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "facsverse"
+version = "0.1.0"
+description = "Convert FlowJo workspaces (.wsp + FCS) into annotated AnnData objects and analyse flow cytometry data with the scverse ecosystem."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Luca Farinola" }]
+keywords = ["flow cytometry", "FACS", "FlowJo", "AnnData", "scanpy", "scverse", "FlowSOM", "UMAP", "PHATE"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+  "numpy>=1.24",
+  "pandas>=2.0",
+  "scipy>=1.10",
+  "scikit-learn>=1.3",
+  "matplotlib>=3.7",
+  "seaborn>=0.13",
+  "pyyaml>=6.0",
+  "anndata>=0.10",
+  "scanpy>=1.10",
+  "flowkit>=1.2",
+]
+
+[project.optional-dependencies]
+dr = ["umap-learn>=0.5", "openTSNE>=1.0", "phate>=1.0", "harmonypy>=0.0.9"]
+clustering = ["flowsom>=0.2", "igraph>=0.10", "leidenalg>=0.10"]
+notebooks = ["jupyterlab", "ipykernel", "papermill>=2.4"]
+docs = ["reportlab>=4.0"]
+dev = ["pytest>=7"]
+all = ["facsverse[dr,clustering,notebooks,docs,dev]"]
+
+[project.urls]
+Homepage = "https://github.com/luca-farinola/facsverse"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+markers = ["integration: needs the example data in Data/ (skipped if absent)"]

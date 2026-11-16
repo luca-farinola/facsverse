@@ -1,0 +1,35 @@
+# --- Data: never commit raw cytometry data or workspaces -----------------
+Data/
+data/
+*.fcs
+*.FCS
+*.wsp
+*.lmd
+
+# --- Results / large artefacts ------------------------------------------
+results/
+*.h5ad
+*.zarr/
+*.loom
+
+# --- Python -------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+pytest-cache-files-*/
+
+# --- Jupyter ------------------------------------------------------------
+.ipynb_checkpoints/
+notebooks/executed/
+
+# --- OS / editors -------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

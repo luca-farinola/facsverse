@@ -1,0 +1,35 @@
+# Conda environment for facsverse
+#   conda env create -f environment.yml
+#   conda activate facsverse
+name: facsverse
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.12
+  - numpy
+  - pandas
+  - scipy
+  - scikit-learn
+  - matplotlib
+  - seaborn
+  - pyyaml
+  - anndata>=0.10
+  - scanpy>=1.10
+  - umap-learn
+  - opentsne
+  - python-igraph
+  - leidenalg
+  - harmonypy
+  - statsmodels
+  - jupyterlab
+  - ipykernel
+  - papermill
+  - reportlab
+  - pytest
+  - pip
+  - pip:
+      - flowkit>=1.2
+      - phate
+      - flowsom
+      - -e .

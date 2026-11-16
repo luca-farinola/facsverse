@@ -1,0 +1,56 @@
+import numpy as np
+import pytest
+
+from facsverse import gating as G
+from facsverse.plotting.gating import tree_layout
+
+
+def test_gate_key_and_helpers():
+    full = ("root", "Lymphocytes", "Single Cells", "CD45, SSC-A subset")
+    key = G.gate_key(full)
+    assert key == "Lymphocytes > Single Cells > CD45, SSC-A subset"
+    assert G.parent_key(key) == "Lymphocytes > Single Cells"
+    assert G.key_name(key) == "CD45, SSC-A subset"
+    assert G.key_depth(key) == 3
+    assert G.parent_key("Lymphocytes") is None
+    assert G.gate_key(("root", "a/b")) == "a_b"   # '/' is not allowed in HDF5 names
+
+
+def test_display_path_renaming():
+    full = ("root", "Lymphocytes", "Single Cells", "CD45, SSC-A subset", "NK1.1+")
+    assert G.display_path(full, None) == full
+    assert G.display_path(full, {}) == full
+    renamed = G.display_path(full, {"CD45, SSC-A subset": "CD45+", "NK1.1+": "NK cells"})
+    assert renamed == ("root", "Lymphocytes", "Single Cells", "CD45+", "NK cells")
+    # path keys win over name keys
+    by_path = G.display_path(full, {"NK1.1+": "x", "Lymphocytes/Single Cells/CD45, SSC-A subset/NK1.1+": "NK"})
+    assert by_path[-1] == "NK"
+
+
+def test_leaf_labels_with_overlap(tiny_tree):
+    labels, paths = G.assign_leaf_labels(tiny_tree)
+    assert list(labels) == ["A1", "A2", "A", "A", "B", "B", "ungated", "A1 & A2"]
+    assert paths[0] == "A > A1"
+    assert paths[2] == "A"
+    assert paths[6] == "ungated"
+    assert "A > A1" in paths[7] and "A > A2" in paths[7]
+
+
+def test_resolve_and_mask(synthetic_adata):
+    a = synthetic_adata
+    assert G.resolve_gates(a, "Pos") == ["Cells > Pos"]
+    assert G.resolve_gates(a, "Cells/Pos") == ["Cells > Pos"]
+    assert G.resolve_gates(a, ["Pos", "Cells"]) == ["Cells > Pos", "Cells"]
+    m = G.gate_mask(a, "Pos")
+    assert m.sum() == a.obsm["gates"]["Cells > Pos"].sum()
+    with pytest.raises(KeyError):
+        G.resolve_gates(a, "does-not-exist")
+
+
+def test_tree_layout_one_row_per_gate():
+    keys = ["A", "A > A1", "A > A1 > x", "A > A2", "B"]
+    pos = tree_layout(keys)
+    rows = sorted(r for _, r in pos.values())
+    assert rows == list(range(len(keys)))            # each gate has its own row
+    assert pos["A"][0] == 1 and pos["A > A1 > x"][0] == 3
+    assert pos["A > A1"][1] < pos["A > A1 > x"][1] < pos["A > A2"][1]   # depth-first order
