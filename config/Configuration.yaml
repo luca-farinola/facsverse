@@ -10,19 +10,13 @@ paths:
   figures_dir: ../results/figures
 
 import:
-  groups: [BM, Blood]                 # WSP groups to import (null = every group except "All Samples")
+  groups: [Blood]                 # WSP groups to import (null = every group except "All Samples")
   transform: flowjo                   # flowjo = the workspace's own biex/linear scales; or arcsinh
   arcsinh_cofactor: 5000              # only used when transform: arcsinh (number or {channel: value})
   layers: [compensated]               # linear layers kept next to the transformed X ([raw, compensated]
                                       # doubles the file size; Aurora data are already unmixed)
   max_events_per_sample: null         # e.g. 100000 to downsample at import
-  # Optional: rename gates. Keys are WSP gate names (or full paths "A/B/C"),
-  # values are the names you want. Gates not listed keep their WSP name.
-  # Renaming two gates to the same name merges them, which is how you align
-  # gate trees that differ between groups. Example (commented out):
-  # population_names:
-
-  population_names: {}
+  # Gate renaming (population_names) is done in notebook 01, after looking at the gate names.
   keywords_include: null              # null = keep every user keyword from the WSP
   keywords_exclude: []                # extra keyword names to drop
   keywords_as_category: [MouseID]     # numeric-looking keywords to keep as categories
@@ -34,16 +28,17 @@ import:
   seed: 0
 
 analysis:
-  groups: [BM, Blood]                 # which WSP groups to analyse (null = all imported)
+  groups: [Blood]                 # which WSP groups to analyse (null = all imported)
   # Cells to analyse. A gate name, a full path, or a list (union). Because the
   # two groups name their CD45 gate differently, both are listed here.
-  analysis_gate: ["CD11b+"]
+  analysis_gate: ["CD45+"]
+  # (populations to leave out are chosen in notebook 03, after looking at the table)
   sample_unit: MouseID                # one dot per mouse in the sample-level PCA
   compare_by: Group                   # condition keyword (ConditionA vs ConditionB)
   dr_markers: auto                    # or an explicit list, e.g. [CD11b, Ly6C, ...]
   exclude_markers: [CD45]             # used for gating only, not informative inside CD45+
   min_shared_markers: 10
-  annotation_key: flowsom   # flowjo_population | flowsom | kmeans | leiden
+  annotation_key: flowjo_population   # flowjo_population | flowsom | kmeans | leiden
   sample_pca_features: median         # median marker expression or population frequency
 
 dr:
@@ -59,13 +54,13 @@ dr:
   seed: 0
 
 clustering:
-  kmeans_k: 12
+  kmeans_k: 8
   kmeans_k_range: [4, 6, 8, 10, 12, 14, 16, 18, 20]
   flowsom_xdim: 10
   flowsom_ydim: 10
-  flowsom_n_metaclusters: 12
+  flowsom_n_metaclusters: 19
   flowsom_max_cells: 500000
-  leiden_resolution: 1.0
+  leiden_resolution: 0.2
   seed: 0
 
 figures:

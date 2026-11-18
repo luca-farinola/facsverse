@@ -32,7 +32,7 @@ class ImportConfig:
     arcsinh_cofactor: float | dict = 5000.0  # number or {channel: cofactor}
     layers: list[str] = field(default_factory=lambda: ["raw", "compensated"])
     max_events_per_sample: int | None = None  # random downsampling at import (None = keep all)
-    population_names: dict[str, str] = field(default_factory=dict)  # optional gate renaming
+    population_names: dict[str, str] = field(default_factory=dict)  # gate renaming; normally set in notebook 01
     keywords_include: list[str] | None = None  # None = every user keyword
     keywords_exclude: list[str] = field(default_factory=list)  # extra keywords to drop
     keywords_as_category: list[str] = field(default_factory=list)  # keep these as text

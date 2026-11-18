@@ -54,3 +54,22 @@ def test_tree_layout_one_row_per_gate():
     assert rows == list(range(len(keys)))            # each gate has its own row
     assert pos["A"][0] == 1 and pos["A > A1 > x"][0] == 3
     assert pos["A > A1"][1] < pos["A > A1 > x"][1] < pos["A > A2"][1]   # depth-first order
+
+
+def test_drop_populations_keeps_colours(synthetic_adata):
+    from facsverse.plotting.style import colors_for
+
+    a = synthetic_adata
+    cats = list(a.obs["flowjo_population"].cat.categories)
+    before = colors_for(a, "flowjo_population")
+    drop = cats[0]
+    sub = G.drop_populations(a, [drop])
+    assert drop not in set(sub.obs["flowjo_population"])
+    assert drop not in sub.obs["flowjo_population"].cat.categories
+    assert sub.n_obs == int((a.obs["flowjo_population"] != drop).sum())
+    after = colors_for(sub, "flowjo_population")
+    assert all(after[c] == before[c] for c in after)   # remaining populations keep their colour
+    assert G.drop_populations(a, []) is a
+    with pytest.raises(KeyError):
+        G.drop_populations(a, ["not a population"])
+

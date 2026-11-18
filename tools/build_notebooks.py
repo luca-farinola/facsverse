@@ -104,6 +104,32 @@ pd.DataFrame({s: {k: v for k, (v, _) in select_keywords(d["keywords"]).items()}
               for s, d in info["samples"].items()}).T
 '''),
     md("""
+### Rename gates (optional)
+
+The table lists every gate of the workspace and the groups that use it. To
+rename gates, fill `population_names` below: keys are WSP gate names, or full
+paths `A/B/C` from the table (a path wins over a name); values are the names
+you want. Gates not listed keep their WSP name. Renaming two gates to the same
+name merges them, which is how you align gate trees that differ between
+groups (e.g. `"CD45, SSC-A subset"` in one group and `"CD45+"` in the other).
+"""),
+    code('''
+gates = {}
+for g, samples in info["groups"].items():
+    if g == "All Samples":  # FlowJo's built-in group
+        continue
+    for s in samples:
+        for path in info["samples"][s]["counts"]:
+            gates.setdefault("/".join(path[1:]), set()).add(g)
+pd.DataFrame({"groups": {p: ", ".join(sorted(v)) for p, v in gates.items()}}).rename_axis("gate path")
+'''),
+    code('''
+population_names = {
+    # "CD45, SSC-A subset": "CD45+",
+    # "Lymphocytes/Single Cells/CD45+/NK1.1-/CD11b+/CD115-": "Granulocytes",
+}
+'''),
+    md("""
 ## 2. Convert
 
 This step: finds every FCS file under `paths.fcs_dir` **by file name** (the
@@ -112,7 +138,7 @@ computers), applies the workspace compensation and transforms, evaluates every
 gate and assembles the AnnData. It takes ~1 min for 3 million events.
 """),
     code('''
-adata = fv.wsp_to_anndata_from_config(cfg)
+adata = fv.wsp_to_anndata_from_config(cfg, population_names=population_names)
 adata
 '''),
     md("""
@@ -263,6 +289,17 @@ instrument variation.
 fig = pq.plot_ridges(adata, markers, gate=cfg.analysis.analysis_gate, color_by="wsp_group", n_max=10000)
 save(fig, "marker_ridges")
 '''),
+    code('''
+cond = cfg.analysis.compare_by
+if cond:
+    # one ridge per mouse, sorted and coloured by condition inside each tissue
+    fig = pq.plot_ridges(adata, markers, gate=cfg.analysis.analysis_gate, sort_by=cond, color_by=cond, n_max=10000)
+    save(fig, f"marker_ridges_by_{cond}")
+    # one ridge per tissue x condition, pooling its mice (equal cells per mouse)
+    fig = pq.plot_ridges(adata, markers, gate=cfg.analysis.analysis_gate, by=["wsp_group", cond],
+                         color_by=cond, n_max=20000, ncols=4)
+    save(fig, f"marker_ridges_pooled_{cond}")
+'''),
     md("""
 ## 6. Sample-level (mouse-level) PCA
 
@@ -340,6 +377,14 @@ print(f"{cells.n_obs:,} cells in the analysis gate; {len(markers)} markers: {mar
 fast, slow = dr.run_all(cells, markers, cfg.dr)
 print(fast)
 print(slow)
+'''),
+    code('''
+# flowjo_population labels to remove from the plots and the saved results (look at the
+# plots below, then fill in and rerun from here), e.g. ["CD11b+", "CD3+"]; [] = keep all
+remove = []
+fast = fast[~fast.obs["flowjo_population"].isin(remove)].copy()
+slow = slow[~slow.obs["flowjo_population"].isin(remove)].copy()
+print(f"{fast.n_obs:,} cells (fast), {slow.n_obs:,} cells (slow)")
 '''),
     md("""
 ## PCA
@@ -432,6 +477,7 @@ adata = fv.read_h5ad(cfg.h5ad_all)
 groups = cfg.analysis.groups or list(adata.obs["wsp_group"].cat.categories)
 cells = fv.subset_to_gate(adata[adata.obs["wsp_group"].isin(groups)], cfg.analysis.analysis_gate)
 del adata
+cells = cells[cells.obs["flowjo_population"].isin(fast.obs["flowjo_population"].unique())].copy()  # same populations as notebook 03
 print(f"{cells.n_obs:,} cells; {fast.n_obs:,} in the DR subsample")
 '''),
     md("""
@@ -580,6 +626,35 @@ save(fig, f"abundance_{key}")
 # the previous box/dot version is still available:
 # fig = pa.plot_abundance_boxes(freq, cfg.analysis.compare_by, populations=top, stats=stats,
 #                               label_points=cfg.analysis.sample_unit)
+'''),
+    md("""
+## One population across mice
+
+Pick any population, a FlowJo gate or a cluster from notebook 04, and compare
+its marker profile between mice. Each row is one sample (mouse x tissue), each
+column the median of a marker over that mouse's cells in the population,
+z-scored across mice: the heatmap shows how mice **differ**, not which
+markers are bright. The dendrogram groups mice with similar profiles; the
+title says whether its first split follows `analysis.compare_by` (ARI = 1:
+perfect split) and how often a split that good happens by chance
+(permutation p; with 2 vs 2 mice a perfect split already has p = 0.33).
+"""),
+    code('''
+# any annotation: "flowjo_population", "flowsom", "kmeans", "leiden" (or a named one from 04)
+pop_key = key
+src = cells if pop_key in cells.obs else fv.read_h5ad(cfg.results_dir / "adata_dr.h5ad")
+src.obs[pop_key].value_counts().rename("cells").to_frame().T
+'''),
+    code('''
+population = src.obs[pop_key].value_counts().index[0]   # e.g. "Ly6C+" or "8"; a list pools several
+markers = qc.dr_markers(src, cfg.analysis.dr_markers, cfg.analysis.exclude_markers)
+prof = qc.population_profile(src, population, key=pop_key, markers=markers, min_cells=20,
+                             sample_unit=cfg.analysis.sample_unit, compare_by=cfg.analysis.compare_by)
+# cluster_markers=True also orders the markers; show_values=True prints the medians in the cells
+fig = px.plot_population_heatmap(prof, cluster_markers=False)
+tag = "".join(c if c.isalnum() or c in "+-" else "_" for c in "_".join(map(str, prof["population"])))
+save(fig, f"population_heatmap_{pop_key}_{tag}")
+prof["matrix"].set_index(prof["labels"]).round(0)   # the medians behind the heatmap
 '''),
     md("""
 ## Where to go from here

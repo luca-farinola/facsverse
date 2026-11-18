@@ -91,26 +91,65 @@ def plot_time_stability(adata, markers: list[str], samples: list[str] | None = N
 
 
 # ----------------------------------------------------------------------
-def plot_ridges(adata, markers: list[str], gate=None, by: str = "sample_id", color_by: str = "wsp_group",
-                n_max: int = 20000, bins: int = 120, ncols: int = 5, sample_label=None, seed: int = 0):
-    """Stacked per-sample histograms for every marker (ridge plot).
+def plot_ridges(adata, markers: list[str], gate=None, by: str | list[str] = "sample_id", color_by: str = "wsp_group",
+                n_max: int = 20000, bins: int = 120, ncols: int = 5, sample_label=None, seed: int = 0,
+                sort_by: str | list[str] | None = None):
+    """Stacked histograms for every marker (ridge plot), one ridge per row.
+
+    * ``by="sample_id"`` (default): one ridge per sample. ``sort_by`` orders
+      the samples inside each tissue (e.g. ``"Group"``), so conditions sit
+      together; ``color_by="Group"`` colours them by condition.
+    * ``by=<obs column>`` or a list of columns (e.g. ``["wsp_group", "Group"]``):
+      one ridge per level, pooling its samples. Every sample contributes the
+      same number of cells (``n_max`` split between them), so one large
+      sample cannot dominate its condition. Include ``"wsp_group"`` to keep
+      tissues apart.
 
     Peaks that shift between samples of the same tissue suggest staining or
     instrument variation (batch effects) rather than biology.
     """
     ad = adata if gate is None else adata[G.gate_mask(adata, gate)]
-    order = _sample_order(ad) if by == "sample_id" else list(ad.obs[by].cat.categories)
-    names = short_sample_names(adata, sample_label) if by == "sample_id" else {o: o for o in order}
-    lvl_color = ad.obs.groupby(by, observed=True)[color_by].first()
-    cmap = S.colors_for(adata, color_by) if hasattr(adata.obs[color_by], "cat") else S.color_map(lvl_color.unique())
+    obs = ad.obs
+    if by == "sample_id":
+        row = obs["sample_id"].astype(str)
+        order = [str(s) for s in _sample_order(ad, sort_by)]
+        names = {str(k): v for k, v in short_sample_names(adata, sample_label).items()}
+    else:
+        cols = [by] if isinstance(by, str) else list(by)
+        row = obs[cols[0]].astype(str)
+        for c in cols[1:]:
+            row = row + " · " + obs[c].astype(str)
+        combos = obs[cols].drop_duplicates()
+        combos = combos.sort_values(cols)  # categorical columns sort in category order
+        order = [" · ".join(str(v) for v in r) for r in combos.itertuples(index=False)]
+        names = {o: o for o in order}
+    lvl = obs[color_by].astype(str).groupby(row.to_numpy()).agg(lambda v: v.iloc[0] if v.nunique() == 1 else "mixed")
+    if (lvl == "mixed").any():
+        import warnings
+        warnings.warn(f"'{color_by}' is not constant within some ridges; they are drawn grey. "
+                      f"Add '{color_by}' to `by` to split them.")
+    if color_by == "wsp_group" and hasattr(adata.obs[color_by], "cat"):
+        cmap = {str(k): v for k, v in S.colors_for(adata, color_by).items()}
+    else:  # same colours as the sample PCA and abundance figures
+        cmap = S.stable_color_map(obs[color_by].dropna())
+    lvl_color = lvl  # row -> colour level
     rng = np.random.default_rng(seed)
-    codes = ad.obs[by].to_numpy()
+    codes = row.to_numpy()
+    samples = obs["sample_id"].astype(str).to_numpy()
     take = {}
     for o in order:
         pos = np.flatnonzero(codes == o)
-        take[o] = rng.choice(pos, min(n_max, pos.size), replace=False) if pos.size else pos
+        if by == "sample_id" or not pos.size:
+            take[o] = rng.choice(pos, min(n_max, pos.size), replace=False) if pos.size else pos
+            continue
+        per = max(1, n_max // len(np.unique(samples[pos])))  # equal cells per sample
+        parts = []
+        for s in np.unique(samples[pos]):
+            p = pos[samples[pos] == s]
+            parts.append(rng.choice(p, min(per, p.size), replace=False))
+        take[o] = np.concatenate(parts)
     nrows = math.ceil(len(markers) / ncols)
-    fig, axes = S.figure("double", nrows * (8 + 4.2 * len(order)), nrows, ncols, squeeze=False)
+    fig, axes = S.figure("double", 6 + nrows * max(30, 8 + 4.2 * len(order)), nrows, ncols, squeeze=False)
     for ax, m in zip(axes.ravel(), markers):
         j = ad.var_names.get_loc(m)
         allv = np.concatenate([np.asarray(ad.X[take[o], j]).ravel() for o in order])
@@ -135,12 +174,19 @@ def plot_ridges(adata, markers: list[str], gate=None, by: str = "sample_id", col
         ax.spines["bottom"].set_position(("outward", 3))
     for ax in axes.ravel()[len(markers):]:
         ax.axis("off")
+    shown = [k for k in cmap if k in set(lvl_color)]
+    if len(shown) > 1:
+        fig.legend(handles=S.category_handles({k: cmap[k] for k in shown}), title=color_by,
+                   loc="outside upper right", ncol=len(shown), frameon=False)
     return fig
 
 
 # ----------------------------------------------------------------------
-def plot_sample_pca(res: dict, color_by: str | None = None, title: str | None = None, n_loadings: int = 8):
-    """Three panels: samples in PC1–PC2 (labelled), variance explained, top loadings.
+def plot_sample_pca(res: dict, color_by: str | None = None, title: str | None = None, n_loadings: int = 8,
+                    show_loadings: bool = False):
+    """Samples in PC1–PC2 (labelled) and the variance explained per PC; with
+    ``show_loadings=True`` a third panel shows the ``n_loadings`` features
+    that weigh most on PC1 (the full table is in ``res["loadings"]``).
 
     Each dot is one sample unit (e.g. a mouse). Samples close together have a
     similar overall phenotype; a separation that follows processing day,
@@ -148,7 +194,9 @@ def plot_sample_pca(res: dict, color_by: str | None = None, title: str | None = 
     """
     sc_ = res["scores"]
     ev = res["explained"]
-    fig, axes = S.figure("double", 62, 1, 3, gridspec_kw={"width_ratios": [1.25, 0.7, 1]})
+    ratios = [1.25, 0.7, 1] if show_loadings else [1.4, 0.6]
+    fig, axes = S.figure("double" if show_loadings else "onehalf", 62, 1, len(ratios),
+                         gridspec_kw={"width_ratios": ratios})
     ax = axes[0]
     if color_by is not None and color_by in sc_:
         cmap = S.stable_color_map(sc_[color_by])
@@ -176,6 +224,8 @@ def plot_sample_pca(res: dict, color_by: str | None = None, title: str | None = 
     ax.set_ylabel("% variance explained")
     S.detach_axes(ax)
     S.categorical_axis(ax, "x")
+    if not show_loadings:
+        return fig
 
     ax = axes[2]
     L = res["loadings"]

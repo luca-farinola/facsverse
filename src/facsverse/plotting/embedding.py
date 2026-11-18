@@ -37,7 +37,7 @@ def plot_embedding(
     title: str | None = None,
     cmap=S.SEQUENTIAL_NEUTRAL_START,
     vrange: tuple[float, float] = (1, 99),
-    max_legend: int = 30,
+    max_legend: int = 60,
     label_min_frac: float = 0.01,
     on_data: bool | None = None,
     seed: int = 0,
@@ -79,7 +79,7 @@ def plot_embedding(
             legend = "right" if len(cats) <= max_legend else "none"
         if legend == "right":
             S.legend_outside(ax, S.category_handles({c: cmap_d[c] for c in cats}), cats, title=color,
-                             ncol=1 if len(cats) <= 16 else 2)
+                             ncol=_legend_ncol(len(cats)))
         if on_data is None:
             on_data = len(cats) > len(S.CATEGORICAL) or legend == "on data"
         if on_data:
@@ -103,13 +103,18 @@ def plot_embedding(
     return ax
 
 
+def _legend_ncol(n: int) -> int:
+    """Legend columns: at most ~16 rows per column."""
+    return max(1, math.ceil(n / 16))
+
+
 def _standalone_axes(adata, color, legend, max_legend, panel_mm):
     """A figure whose plot area stays ``panel_mm`` square, widened for the legend."""
     extra = 0.0
     if color is not None and color in adata.obs and (hasattr(adata.obs[color], "cat") or adata.obs[color].dtype == object):
         cats = [str(c) for c in pd.unique(adata.obs[color].dropna())]
         if legend == "right" or (legend == "auto" and len(cats) <= max_legend):
-            ncol = 1 if len(cats) <= 16 else 2
+            ncol = _legend_ncol(len(cats))
             char_mm = 0.62 * plt.rcParams["font.size"] * 25.4 / 72  # ~ width of one character
             longest = max([len(c) for c in cats] + [len(str(color))])
             extra = ncol * (longest * char_mm + 8)

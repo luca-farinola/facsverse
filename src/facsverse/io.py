@@ -438,14 +438,22 @@ def uns_safe(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def wsp_to_anndata_from_config(cfg, verbose: bool = True) -> ad.AnnData:
-    """Run :func:`wsp_to_anndata` with the ``paths`` and ``import`` sections of a config."""
+def wsp_to_anndata_from_config(cfg, population_names: dict[str, str] | None = None,
+                               verbose: bool = True) -> ad.AnnData:
+    """Run :func:`wsp_to_anndata` with the ``paths`` and ``import`` sections of a config.
+
+    ``population_names`` renames gates (``{WSP gate name or "A/B/C" path: new name}``).
+    It is meant to be written in notebook 01 after looking at the gate names;
+    ``None`` falls back to ``import.population_names`` of the config (empty by default).
+    """
     c = cfg.import_
+    if population_names is None:
+        population_names = c.population_names
     return wsp_to_anndata(
         cfg.paths.wsp, cfg.paths.fcs_dir, fcs_glob=cfg.paths.fcs_glob,
         groups=c.groups, transform=c.transform, arcsinh_cofactor=c.arcsinh_cofactor,
         layers=tuple(c.layers), max_events_per_sample=c.max_events_per_sample,
-        population_names=c.population_names, keywords_include=c.keywords_include,
+        population_names=population_names, keywords_include=c.keywords_include,
         keywords_exclude=c.keywords_exclude, keywords_as_category=c.keywords_as_category,
         concordance_tolerance=c.concordance_tolerance, strict_concordance=c.strict_concordance,
         pool_overlaps=c.pool_overlaps, use_mp=c.use_mp, seed=c.seed, verbose=verbose,

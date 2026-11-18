@@ -1,6 +1,7 @@
 """Cluster / population characterisation: heatmaps, dot plots, confusion tables, k scans."""
 from __future__ import annotations
 
+import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -65,6 +66,96 @@ def plot_cluster_heatmap(adata, key: str, markers: list[str], layer: str | None 
         axs.tick_params(axis="y", left=False, labelleft=False)
         axs.spines["left"].set_visible(False)
         S.detach_axes(axs, left=False)
+    return fig
+
+
+def plot_population_heatmap(profile: dict, cluster_markers: bool = False, show_values: bool = False):
+    """Heatmap of one population across samples, from :func:`facsverse.qc.population_profile`.
+
+    Rows = samples (e.g. mice) ordered by the dendrogram on the left; a
+    colour strip shows ``compare_by``; columns = markers; colour = the
+    per-marker scaled median (z-score across samples by default, so the
+    heatmap shows how mice *differ*, not which markers are bright). The bar
+    on the right is the number of cells behind each median.
+    ``cluster_markers=True`` also orders the markers by similarity.
+    """
+    from matplotlib.patches import Patch
+    from scipy.cluster.hierarchy import dendrogram as dendro
+    from scipy.cluster.hierarchy import leaves_list, linkage
+
+    Z, M = profile["scaled"], profile["matrix"]
+    order = profile["order"]
+    cols = list(Z.columns)
+    if cluster_markers and Z.shape[1] > 2:
+        cols = [cols[i] for i in leaves_list(linkage(Z.to_numpy().T, method="average"))]
+    Z = Z.iloc[order][cols]
+    n_r, n_c = Z.shape
+    cond = profile["compare_by"]
+    meta = profile["meta"].iloc[order]
+    has_cond = bool(cond) and cond in meta
+    has_tree = profile["linkage"] is not None
+
+    fig = plt.figure(figsize=(min(180, 55 + 6.5 * n_c) * S.MM, (30 + 5.2 * n_r) * S.MM), layout="constrained")
+    gs = fig.add_gridspec(1, 4, width_ratios=[1.2 if has_tree else 0.001, 0.35 if has_cond else 0.001, 0.8 * n_c / 4, 1.3],
+                          wspace=0.01)
+    if has_tree:
+        axd = fig.add_subplot(gs[0])
+        dendro(profile["linkage"], orientation="left", ax=axd, no_labels=True, color_threshold=0,
+               above_threshold_color=S.INK_SECONDARY)
+        axd.invert_yaxis()  # leaf 0 at the top, like the heatmap rows
+        axd.axis("off")
+    axh = fig.add_subplot(gs[2])
+    if has_cond:
+        axc = fig.add_subplot(gs[1], sharey=axh)
+        cmap_c = S.stable_color_map(meta[cond].dropna())
+        rgb = [[mcolors.to_rgb(cmap_c.get(str(v), S.NEUTRAL))] for v in meta[cond].astype(str)]
+        axc.imshow(rgb, aspect="auto", interpolation="nearest")
+        axc.set_xticks([0], [cond], rotation=90)
+        axc.tick_params(length=0, labelleft=False)
+        for sp in axc.spines.values():
+            sp.set_visible(False)
+    scale = profile["scale"]
+    cmap, vmin, vmax = (S.DIVERGING, -2, 2) if scale == "zscore" else (S.SEQUENTIAL, None, None)
+    if scale == "minmax":
+        vmin, vmax = 0, 1
+    im = axh.imshow(Z.to_numpy(dtype=float), aspect="auto", cmap=cmap, vmin=vmin, vmax=vmax, interpolation="nearest")
+    for i in range(1, n_c):
+        axh.axvline(i - 0.5, color="white", lw=0.8)
+    for i in range(1, n_r):
+        axh.axhline(i - 0.5, color="white", lw=0.8)
+    if show_values:  # the raw medians, in the display scale
+        Mo = M.iloc[order][cols].to_numpy()
+        for i in range(n_r):
+            for j in range(n_c):
+                axh.text(j, i, f"{Mo[i, j]:.0f}", ha="center", va="center", fontsize=plt.rcParams["font.size"] - 2.5,
+                         color=S.INK)
+    axh.set_xticks(range(n_c), cols, rotation=90)
+    axh.set_yticks(range(n_r), list(profile["labels"].iloc[order]))
+    axh.tick_params(length=0)
+    for sp in axh.spines.values():
+        sp.set_visible(False)
+    cb = fig.colorbar(im, ax=axh, location="bottom", shrink=0.35, aspect=12, pad=0.01)
+    cb.outline.set_visible(False)
+    cb.set_label({"zscore": "median, z-score across samples", "minmax": "median, scaled 0–1 across samples"}
+                 .get(scale, "median"))
+
+    axs = fig.add_subplot(gs[3], sharey=axh)
+    axs.barh(range(n_r), profile["n_cells"].iloc[order].to_numpy(), height=0.7, color=S.INK_SECONDARY, ec="none")
+    axs.set_xlabel("cells")
+    axs.tick_params(axis="y", left=False, labelleft=False)
+    axs.spines["left"].set_visible(False)
+    S.detach_axes(axs, left=False)
+
+    pop = " + ".join(map(str, profile["population"]))
+    unit = profile["sample_unit"] or "sample"
+    title = f"{profile['key']} = {pop}: median expression per {unit}"
+    if profile["ari"] is not None:
+        title += f"\ntree cut in {meta[cond].nunique()} branches vs {cond}: ARI = {profile['ari']:.2f}, " \
+                 f"permutation p = {profile['p_perm']:.2f}"
+    axh.set_title(title, loc="left")
+    if has_cond:
+        handles = [Patch(fc=c, ec="none", label=k) for k, c in cmap_c.items()]
+        axs.legend(handles=handles, title=cond, loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False)
     return fig
 
 

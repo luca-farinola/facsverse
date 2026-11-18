@@ -251,12 +251,43 @@ def subset_to_groups(adata, groups: str | list[str] | None):
         c = sub.uns["gate_counts"]
         sub.uns["gate_counts"] = c[c["sample_id"].isin(keep)].reset_index(drop=True)
     for col in ("wsp_group", "sample_id"):
-        if not hasattr(sub.obs[col], "cat"):
-            continue
-        old = list(sub.obs[col].cat.categories)
-        sub.obs[col] = sub.obs[col].cat.remove_unused_categories()
-        ukey = f"{col}_colors"
-        if ukey in sub.uns and len(sub.uns[ukey]) == len(old):
-            cmap = dict(zip(old, sub.uns[ukey]))
-            sub.uns[ukey] = np.array([cmap[c] for c in sub.obs[col].cat.categories])
+        _prune_categories(sub, col)
+    return sub
+
+
+def _prune_categories(adata, col: str) -> None:
+    """Drop unused categories of ``obs[col]`` in place, keeping each remaining
+    category's stored colour (``uns[f'{col}_colors']``)."""
+    if col not in adata.obs or not hasattr(adata.obs[col], "cat"):
+        return
+    old = list(adata.obs[col].cat.categories)
+    adata.obs[col] = adata.obs[col].cat.remove_unused_categories()
+    ukey = f"{col}_colors"
+    if ukey in adata.uns and len(adata.uns[ukey]) == len(old):
+        cmap = dict(zip(old, adata.uns[ukey]))
+        adata.uns[ukey] = np.array([cmap[c] for c in adata.obs[col].cat.categories])
+
+
+def drop_populations(adata, populations: str | list[str] | None, key: str = "flowjo_population"):
+    """Remove the events whose ``obs[key]`` label is one of ``populations``.
+
+    With ``key="flowjo_population"`` the labels are *leaf* labels, so dropping
+    ``"CD3+"`` removes only the CD3+ events that fall in none of its child
+    gates (e.g. CD4-CD8- T cells), not the CD4+ and CD8+ cells below it.
+    Colours of the remaining populations are kept. ``None``/``[]`` = no-op.
+    """
+    if not populations:
+        return adata
+    from .plotting.style import colors_for
+
+    pops = [populations] if isinstance(populations, str) else list(populations)
+    labels = adata.obs[key]
+    known = set(labels.cat.categories if hasattr(labels, "cat") else labels.unique())
+    missing = [p for p in pops if p not in known]
+    if missing:
+        raise KeyError(f"Population(s) {missing} not found in obs['{key}']. Known: {sorted(known)}")
+    if hasattr(labels, "cat"):
+        colors_for(adata, key)  # fix colours first, so populations keep their colour after dropping
+    sub = adata[~labels.isin(pops).to_numpy()].copy()
+    _prune_categories(sub, key)
     return sub

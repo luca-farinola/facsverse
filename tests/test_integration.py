@@ -16,6 +16,7 @@ def adata():
     import facsverse as fv
     cfg = fv.load_config(CONFIG)
     cfg.import_.max_events_per_sample = 20000   # fast; counts are computed before downsampling
+    cfg.import_.groups = ["BM", "Blood"]         # independent of what the user imports in the config
     return fv.wsp_to_anndata_from_config(cfg, verbose=False)
 
 

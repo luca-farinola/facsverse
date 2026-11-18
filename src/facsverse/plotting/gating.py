@@ -242,7 +242,15 @@ def plot_gating_strategy(
     seen = {}
     for k in keys:
         p = G.parent_key(k)
-        dims = (node.loc[k, "x_dim"], node.loc[k, "y_dim"])
+        # Axes come from THIS sample's gate: groups can draw the same gate on
+        # different axes (CD19 x CD3 vs CD3 x CD19, SSC-H vs SSC-A), and the
+        # vertices are stored in the sample's own dimension order.
+        geo = G.geometry_for(adata, sample_id, k)
+        gd = [d.get("id") or "" for d in geo["dims"]] if geo and geo.get("dims") else []
+        if gd:
+            dims = (gd[0], gd[1] if len(gd) > 1 else "")
+        else:
+            dims = (node.loc[k, "x_dim"], node.loc[k, "y_dim"])
         sig = (p, dims)
         if sig not in seen:
             seen[sig] = len(panels)

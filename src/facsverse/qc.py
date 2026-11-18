@@ -186,6 +186,120 @@ def sample_pca(
 
 
 # ----------------------------------------------------------------------
+# one population, compared across samples (e.g. mice)
+# ----------------------------------------------------------------------
+def population_profile(
+    adata,
+    population: str | list[str],
+    key: str = "flowjo_population",
+    markers: list[str] | None = None,
+    *,
+    sample_key: str = "sample_id",
+    sample_unit: str | None = None,
+    compare_by: str | None = None,
+    layer: str | None = "transformed",
+    min_cells: int = 20,
+    scale: str = "zscore",
+    method: str = "average",
+    metric: str = "euclidean",
+) -> dict:
+    """Median marker expression of ONE population in every sample, and a
+    hierarchical clustering of the samples on that profile.
+
+    ``population`` is a value of ``obs[key]`` (a FlowJo leaf population, a
+    FlowSOM/KMeans/Leiden cluster, or a list of them, pooled). Each sample
+    (one mouse in one tissue) is summarised by the median of every marker
+    over its cells in that population; samples with fewer than
+    ``min_cells`` such cells are left out (their medians are noise).
+
+    The samples are clustered (``method``/``metric`` on the matrix scaled
+    per marker: ``'zscore'`` across samples, ``'minmax'`` or ``'none'``).
+    With ``compare_by``, the tree is cut into as many branches as there are
+    conditions and compared with them: ``ari`` = 1 means the samples split
+    exactly by condition. ``p_perm`` is the fraction of all relabellings of
+    the samples that agree at least as well, i.e. how often that happens
+    by chance (with 2 vs 2 mice a perfect split has p = 0.33).
+
+    Returns a dict with ``matrix`` (samples x markers, medians), ``scaled``,
+    ``n_cells``, ``meta`` (per-sample metadata), ``labels``, ``linkage``,
+    ``order`` (leaf order), ``dropped``, ``ari``, ``p_perm`` and the inputs.
+    """
+    from scipy.cluster.hierarchy import fcluster, leaves_list, linkage
+    from sklearn.metrics import adjusted_rand_score
+
+    pops = [population] if isinstance(population, str) else list(population)
+    lab = adata.obs[key].astype(str)
+    missing = [p for p in pops if p not in set(lab)]
+    if missing:
+        known = list(adata.obs[key].cat.categories) if hasattr(adata.obs[key], "cat") else sorted(set(lab))
+        raise KeyError(f"{missing} not found in obs['{key}']. Known: {known}")
+    if markers is None:
+        markers = list(adata.uns["dr_markers"]) if "dr_markers" in adata.uns else dr_markers(adata)
+    layer = layer if (layer and layer in adata.layers) else None
+    ad = adata[lab.isin(pops).to_numpy()]
+
+    n_cells = ad.obs[sample_key].value_counts()
+    n_cells = n_cells[n_cells > 0]
+    keep = n_cells.index[n_cells >= min_cells]
+    dropped = sorted(n_cells.index[n_cells < min_cells].astype(str))
+    if dropped:
+        warnings.warn(f"{len(dropped)} sample(s) with < {min_cells} cells in {pops} left out: {dropped}")
+    mat = pseudobulk(ad[ad.obs[sample_key].isin(keep).to_numpy()], markers, by=sample_key, layer=layer)
+    mat = mat.loc[[s for s in mat.index if s in set(keep)]]
+    meta = sample_metadata(adata, sample_key).reindex(mat.index)
+
+    # row labels: sample_unit (e.g. MouseID), made unique with the tissue if needed
+    labels = pd.Series(mat.index.astype(str), index=mat.index)
+    if sample_unit and sample_unit in meta:
+        labels = meta[sample_unit].astype(str)
+        if labels.duplicated().any() and "wsp_group" in meta:
+            labels = labels + " " + meta["wsp_group"].astype(str)
+        if labels.duplicated().any():
+            labels = labels + " (" + pd.Series(mat.index.astype(str), index=mat.index) + ")"
+
+    if scale == "zscore":
+        Z = (mat - mat.mean()) / mat.std(ddof=0).replace(0, 1)
+    elif scale == "minmax":
+        Z = (mat - mat.min()) / (mat.max() - mat.min()).replace(0, 1)
+    elif scale == "none":
+        Z = mat.copy()
+    else:
+        raise ValueError("scale must be 'zscore', 'minmax' or 'none'")
+
+    link, order, ari, p_perm = None, list(range(len(mat))), None, None
+    if len(mat) >= 3:
+        link = linkage(Z.to_numpy(dtype=float), method=method, metric=metric)
+        order = list(leaves_list(link))
+        if compare_by and compare_by in meta and meta[compare_by].nunique() >= 2:
+            truth = meta[compare_by].astype(str).to_numpy()
+            branches = fcluster(link, t=len(set(truth)), criterion="maxclust")
+            ari = float(adjusted_rand_score(truth, branches))
+            p_perm = _perm_p(truth, branches, ari)
+    return {
+        "matrix": mat, "scaled": Z, "n_cells": n_cells.reindex(mat.index), "meta": meta, "labels": labels,
+        "linkage": link, "order": order, "dropped": dropped, "ari": ari, "p_perm": p_perm,
+        "population": pops, "key": key, "markers": list(markers), "compare_by": compare_by,
+        "sample_unit": sample_unit, "scale": scale,
+    }
+
+
+def _perm_p(truth: np.ndarray, branches: np.ndarray, observed: float, n_random: int = 9999, seed: int = 0) -> float:
+    """Fraction of relabellings of ``truth`` whose ARI with ``branches`` is >= ``observed``
+    (exact over all distinct relabellings for up to 8 samples, random otherwise)."""
+    import itertools
+
+    from sklearn.metrics import adjusted_rand_score
+
+    if len(truth) <= 8:
+        perms = set(itertools.permutations(truth))
+    else:
+        rng = np.random.default_rng(seed)
+        perms = [rng.permutation(truth) for _ in range(n_random)] + [truth]
+    scores = np.array([adjusted_rand_score(p, branches) for p in perms])
+    return float(np.mean(scores >= observed - 1e-12))
+
+
+# ----------------------------------------------------------------------
 # acquisition stability
 # ----------------------------------------------------------------------
 def time_binned(adata, sample_id: str, markers: list[str], n_bins: int = 40, time_var: str = "Time") -> pd.DataFrame:

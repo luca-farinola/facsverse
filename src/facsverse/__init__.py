@@ -11,9 +11,10 @@ from .io import (  # noqa: F401
     wsp_to_anndata,
     wsp_to_anndata_from_config,
 )
-from .gating import gate_mask, resolve_gates, subset_to_gate, subset_to_groups  # noqa: F401
+from .gating import drop_populations, gate_mask, resolve_gates, subset_to_gate, subset_to_groups  # noqa: F401
 
 __all__ = [
     "Config", "load_config", "load_workspace", "wsp_to_anndata", "wsp_to_anndata_from_config",
     "read_h5ad", "write_h5ad", "gate_mask", "resolve_gates", "subset_to_gate", "subset_to_groups",
+    "drop_populations",
 ]
