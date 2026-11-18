@@ -29,11 +29,16 @@ def code(src: str, tags: list[str] | None = None):
     return c
 
 
-PARAMS = code('config_path = "../config/example_bm_blood.yaml"', tags=["parameters"])
+PARAMS = code('config_path = "../config/Configuration.yaml"', tags=["parameters"])
 
 
 def setup(fig_sub: str) -> nbf.NotebookNode:
     return code(f'''
+%load_ext autoreload
+%autoreload 2 --full
+# ^ re-imports facsverse when its code changes, so no kernel restart is needed
+#   (--full reloads whole modules, so newly added functions are picked up too)
+
 import warnings
 warnings.filterwarnings("ignore", category=FutureWarning)
 
@@ -179,7 +184,7 @@ nb2 = [
 Before looking at biology we check the **data**:
 
 1. how many events each sample has and how many survive the main gates;
-2. the gating hierarchy of each FlowJo group, with the % of parent per sample;
+2. the gating hierarchy of each FlowJo group, with the mean % of parent of each gate;
 3. the gating strategy itself, drawn on the data (supplementary-figure style);
 4. acquisition stability over time (clogs, bubbles, drifts);
 5. marker distributions per sample (staining / instrument batch effects);
@@ -190,11 +195,12 @@ Before looking at biology we check the **data**:
     setup("02_qc"),
     code('''
 adata = fv.read_h5ad(cfg.h5ad_all)
-groups = cfg.analysis.groups or list(adata.obs["wsp_group"].cat.categories)
-markers = qc.dr_markers(adata, cfg.analysis.dr_markers, cfg.analysis.exclude_markers)
 problems = fv.config.validate_against_adata(cfg, adata)
 assert not problems, problems
-print("groups:", groups)
+groups = cfg.analysis.groups or list(adata.obs["wsp_group"].cat.categories)
+adata = fv.subset_to_groups(adata, groups)   # every plot below shows only these groups
+markers = qc.dr_markers(adata, cfg.analysis.dr_markers, cfg.analysis.exclude_markers)
+print("groups:", groups, f"({adata.obs['sample_id'].nunique()} samples)")
 print("markers:", markers)
 '''),
     md("## 1. Events per sample and yield of the key gates"),
@@ -207,15 +213,13 @@ save(fig, "events_and_yields")
     md("""
 ## 2. Gating hierarchy (one tree per FlowJo group)
 
-The tree is the gating strategy read from the `.wsp`; the heatmap shows the
-**% of parent** of every gate in every sample (columns sorted by
-`compare_by`). A gate that behaves very differently in one sample is a red
-flag for a gating or staining problem.
+The tree is the gating strategy read from the `.wsp`. Each gate is labelled
+with its mean **% of parent** across samples, and node size reflects the mean
+number of events in the gate.
 """),
     code('''
 for g in groups:
-    fig = pg.plot_gating_tree(adata, group=g, sort_by=cfg.analysis.compare_by,
-                              sample_label=None)
+    fig = pg.plot_gating_tree(adata, group=g)
     save(fig, f"gating_tree_{g}")
 '''),
     md("""
@@ -355,6 +359,12 @@ save(fig, "pca_overview")
 colors = ["wsp_group", cfg.analysis.compare_by, "sample_id", "flowjo_population"]
 fig = pe.plot_embedding_grid(fast, "umap", [c for c in colors if c], ncols=2)
 save(fig, "umap_metadata")
+'''),
+    code('''
+# one large UMAP coloured by the FlowJo population
+# (on_data=False: legend only, no labels on the plot; panel_mm sets the size)
+ax = pe.plot_embedding(fast, "umap", "flowjo_population", panel_mm=80)
+save(ax.figure, "umap_flowjo_population")
 '''),
     code('''
 fig = pe.plot_markers(fast, "umap", markers)
@@ -541,20 +551,35 @@ freq.pivot_table(index="population", columns="sample_id", values="percent", obse
 '''),
     code('''
 colors = S.colors_for(cells, key)
-fig = pa.plot_stacked_bars(freq, colors=colors, label=cfg.analysis.sample_unit,
-                           sort_by=[cfg.analysis.compare_by] if cfg.analysis.compare_by else None, min_pct=0.5)
+cond = cfg.analysis.compare_by
+# one bar per sample, grouped by condition (labels = sample_unit, e.g. MouseID)
+fig = pa.plot_stacked_bars(freq, colors=colors, label=cfg.analysis.sample_unit, group_by=cond, min_pct=0.5)
 save(fig, f"composition_{key}")
+# one bar per condition: mean composition of its samples
+if cond:
+    fig = pa.plot_stacked_bars(freq, colors=colors, group_by=cond, mean=True, min_pct=0.5)
+    save(fig, f"composition_{key}_mean_by_{cond}")
 '''),
     code('''
-stats = abundance.compare_groups(freq, cfg.analysis.compare_by, within="wsp_group", test="mannwhitney")
+# "mannwhitney": no distribution assumption, but with 2 vs 2 the smallest possible p is 0.33
+# "ttest": Welch's t-test on logit-transformed frequencies; works with n = 2 but assumes normality
+TEST = "ttest"
+stats = abundance.compare_groups(freq, cfg.analysis.compare_by, within="wsp_group", test=TEST)
+# for more than 2 conditions, choose the comparisons: pairs=[("A", "B"), ("A", "C")]
 stats.to_csv(cfg.results_dir / f"stats_{key}.csv", index=False)
 stats.sort_values("p_value").head(15)
 '''),
     code('''
 top = list(freq.groupby("population", observed=True)["percent"].mean().sort_values(ascending=False).index[:10])
-fig = pa.plot_abundance_boxes(freq, cfg.analysis.compare_by, populations=top, stats=stats,
-                              label_points=cfg.analysis.sample_unit)
+# bar = mean, error bar = SD, dots = samples; brackets = comparisons in `stats`
+#   p_col:    "p_value" (raw) or "p_adj" (Benjamini-Hochberg within each tissue)
+#   annotate: "p" (the number), "stars" (ns/*/**/...) or "both"
+fig = pa.plot_abundance_bars(freq, cfg.analysis.compare_by, populations=top, stats=stats, error="sd",
+                             p_col="p_value", annotate="p", label_points=cfg.analysis.sample_unit)
 save(fig, f"abundance_{key}")
+# the previous box/dot version is still available:
+# fig = pa.plot_abundance_boxes(freq, cfg.analysis.compare_by, populations=top, stats=stats,
+#                               label_points=cfg.analysis.sample_unit)
 '''),
     md("""
 ## Where to go from here

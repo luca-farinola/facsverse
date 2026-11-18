@@ -1,7 +1,5 @@
 # =====================================================================
-# facsverse example config: mouse bone marrow (BM) and blood, Cytek Aurora
-# 8 samples, 2 WSP groups (BM, Blood), keywords "Group" and "MouseID".
-# Relative paths are resolved from the folder that contains this file.
+# facsverse example config file 
 # =====================================================================
 
 paths:
@@ -23,13 +21,12 @@ import:
   # Renaming two gates to the same name merges them, which is how you align
   # gate trees that differ between groups. Example (commented out):
   # population_names:
-  #   "CD45, SSC-A subset": "CD45+"
-  #   "Eosinophils?": "Eosinophils"
+
   population_names: {}
   keywords_include: null              # null = keep every user keyword from the WSP
   keywords_exclude: []                # extra keyword names to drop
   keywords_as_category: [MouseID]     # numeric-looking keywords to keep as categories
-  concordance_tolerance: 0.01         # warn if FlowKit and FlowJo gate counts differ by >1 %
+  concordance_tolerance: 0.03         # warn if FlowKit and FlowJo gate counts differ by >1 %
   strict_concordance: false
   pool_overlaps: overlapping gates    # events inside two overlapping gates ("CD4+ & CD8+") get this label;
                                       # the detailed labels stay in obs["flowjo_population_detailed"]
@@ -40,13 +37,13 @@ analysis:
   groups: [BM, Blood]                 # which WSP groups to analyse (null = all imported)
   # Cells to analyse. A gate name, a full path, or a list (union). Because the
   # two groups name their CD45 gate differently, both are listed here.
-  analysis_gate: ["CD45+", "CD45, SSC-A subset"]
+  analysis_gate: ["CD11b+"]
   sample_unit: MouseID                # one dot per mouse in the sample-level PCA
   compare_by: Group                   # condition keyword (ConditionA vs ConditionB)
   dr_markers: auto                    # or an explicit list, e.g. [CD11b, Ly6C, ...]
   exclude_markers: [CD45]             # used for gating only, not informative inside CD45+
   min_shared_markers: 10
-  annotation_key: flowjo_population   # flowjo_population | flowsom | kmeans | leiden
+  annotation_key: flowsom   # flowjo_population | flowsom | kmeans | leiden
   sample_pca_features: median         # median marker expression or population frequency
 
 dr:

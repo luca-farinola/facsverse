@@ -12,6 +12,16 @@ from . import style as S
 BASIS_LABEL = {"X_pca": "PC", "X_umap": "UMAP", "X_tsne": "t-SNE", "X_phate": "PHATE", "X_pca_harmony": "PC"}
 
 
+def _embedding(adata, basis: str) -> np.ndarray:
+    """First two columns of ``adata.obsm[basis]``, with a helpful error if it is missing."""
+    if basis not in adata.obsm:
+        have = [k for k in adata.obsm if k.startswith("X_")]
+        hint = (" t-SNE and PHATE are computed on the smaller subsample: pass `slow`, not `fast`."
+                if basis in ("X_tsne", "X_phate") else "")
+        raise KeyError(f"{basis!r} is not in this object (it has {have}).{hint}")
+    return np.asarray(adata.obsm[basis])[:, :2]
+
+
 def _point_size(n: int) -> float:
     return float(np.clip(120000 / max(n, 1), 0.3, 6))
 
@@ -32,6 +42,7 @@ def plot_embedding(
     on_data: bool | None = None,
     seed: int = 0,
     rasterized: bool = True,
+    panel_mm: float = 80,
 ):
     """Scatter of an embedding coloured by an obs column or a marker.
 
@@ -41,12 +52,15 @@ def plot_embedding(
     * continuous / marker: one-hue sequential colormap clipped to the
       1st–99th percentile.
     Points are drawn in random order so that no group hides another.
+
+    Without ``ax`` a new figure is made with a square ``panel_mm`` plot plus
+    room for the legend; use ``ax.figure`` to save it.
     """
     if not basis.startswith("X_"):
         basis = f"X_{basis}"
     if ax is None:
-        _, ax = S.figure(70, 62)
-    E = np.asarray(adata.obsm[basis])[:, :2]
+        ax = _standalone_axes(adata, color, legend, max_legend, panel_mm)
+    E = _embedding(adata, basis)
     n = E.shape[0]
     order = np.random.default_rng(seed).permutation(n)
     s = size or _point_size(n)
@@ -87,6 +101,24 @@ def plot_embedding(
     S.embedding_axes(ax, label)
     ax.set_title(title if title is not None else (color or ""), loc="left")
     return ax
+
+
+def _standalone_axes(adata, color, legend, max_legend, panel_mm):
+    """A figure whose plot area stays ``panel_mm`` square, widened for the legend."""
+    extra = 0.0
+    if color is not None and color in adata.obs and (hasattr(adata.obs[color], "cat") or adata.obs[color].dtype == object):
+        cats = [str(c) for c in pd.unique(adata.obs[color].dropna())]
+        if legend == "right" or (legend == "auto" and len(cats) <= max_legend):
+            ncol = 1 if len(cats) <= 16 else 2
+            char_mm = 0.62 * plt.rcParams["font.size"] * 25.4 / 72  # ~ width of one character
+            longest = max([len(c) for c in cats] + [len(str(color))])
+            extra = ncol * (longest * char_mm + 8)
+    elif color is not None:
+        extra = 12  # colourbar
+    fig = plt.figure(figsize=((panel_mm + extra + 6) * S.MM, (panel_mm + 10) * S.MM))
+    w, h = fig.get_size_inches()
+    m = 5 * S.MM
+    return fig.add_axes([m / w, m / h, panel_mm * S.MM / w, panel_mm * S.MM / h])
 
 
 def _label_on_data(ax, E, vals, cats, n, min_frac, min_sep: float = 0.07):
@@ -133,7 +165,7 @@ def plot_markers(adata, basis: str, markers: list[str], ncols: int = 5, panel_mm
     return fig
 
 
-def plot_density_by(adata, basis: str, groupby: str, ncols: int | None = None, panel_mm: float = 45,
+def plot_density_by(adata, basis: str, groupby: str, ncols: int | None = None, panel_mm: float = 70,
                     bins: int = 150, seed: int = 0):
     """One panel per level of ``groupby``: all cells in grey, the level's cells as a density.
 
@@ -141,7 +173,7 @@ def plot_density_by(adata, basis: str, groupby: str, ncols: int | None = None, p
     """
     if not basis.startswith("X_"):
         basis = f"X_{basis}"
-    E = np.asarray(adata.obsm[basis])[:, :2]
+    E = _embedding(adata, basis)
     levels = list(adata.obs[groupby].cat.categories) if hasattr(adata.obs[groupby], "cat") else sorted(adata.obs[groupby].unique())
     levels = [l for l in levels if (adata.obs[groupby] == l).any()]
     ncols = ncols or min(len(levels), 4)

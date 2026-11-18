@@ -90,10 +90,10 @@ pytest -m "not integration"              # unit tests on synthetic data, a few s
        ├── BM/     A1 Well_001_General mix.fcs ...
        └── Blood/  B1 Well_008_General mix.fcs ...
    ```
-2. Copy and edit the example config: `config/example_bm_blood.yaml`.
+2. Copy and edit the example config: `config/Configuration.yaml`.
 3. Run everything:
    ```bash
-   python tools/run_pipeline.py --config config/example_bm_blood.yaml
+   python tools/run_pipeline.py --config config/Configuration.yaml
    ```
    or open `notebooks/01_wsp_to_anndata.ipynb` in JupyterLab and go through
    notebooks 01 → 05.
@@ -118,7 +118,7 @@ shown.
 ```python
 import facsverse as fv
 
-cfg = fv.load_config("config/example_bm_blood.yaml")
+cfg = fv.load_config("config/Configuration.yaml")
 adata = fv.wsp_to_anndata_from_config(cfg)       # ~1 min for 3 million events
 adata
 # AnnData object with n_obs × n_vars = 3032040 × 23
@@ -157,12 +157,12 @@ from facsverse import qc
 from facsverse.plotting import style as S, gating as pg, qc as pq
 
 S.set_style()                                         # publication style for every figure
-fig = pg.plot_gating_tree(adata, group="BM", sort_by="Group")
+fig = pg.plot_gating_tree(adata, group="BM")
 S.save_figure(fig, "gating_tree_BM", "results/figures")
 ```
 
-**Gating hierarchy.** The tree comes from the `.wsp`. The heatmap shows the
-% of parent for each sample, and the trees are drawn per FlowJo group because
+**Gating hierarchy.** The tree comes from the `.wsp`. Each gate shows its mean
+% of parent across samples, and the trees are drawn per FlowJo group because
 the BM and Blood strategies differ.
 
 <p align="center"><img src="docs/figures/gating_tree_Blood.png" width="85%"></p>
@@ -254,7 +254,7 @@ stats = abundance.compare_groups(freq, "Group", within="wsp_group")
    - Make groups for the sample sets you want to analyse (e.g. one per tissue).
    - Add keywords for your metadata (*Workspace → Keywords*): condition, animal ID, weight, day, …
    - Save the workspace.
-2. Copy `config/example_bm_blood.yaml` to `config/my_experiment.yaml` and set:
+2. Copy `config/Configuration.yaml` to `config/my_experiment.yaml` and set:
    * `paths.wsp`, `paths.fcs_dir`;
    * `import.groups`: the FlowJo groups to import;
    * `analysis.analysis_gate`: the gate with the cells you want to analyse. If your groups use different names for it, give a list.
@@ -274,7 +274,7 @@ stats = abundance.compare_groups(freq, "Group", within="wsp_group")
 
 All options, with defaults and meaning, are documented in
 [ANALYSIS_SPEC.md §2](ANALYSIS_SPEC.md#2-configuration-configyaml) and
-commented in [config/example_bm_blood.yaml](config/example_bm_blood.yaml).
+commented in [config/Configuration.yaml](config/Configuration.yaml).
 The most important ones:
 
 | option | what it controls |
@@ -336,7 +336,7 @@ etc.).
 ├── ANALYSIS_SPEC.md          full specification (data model, steps, style)
 ├── README.md
 ├── environment.yml / pyproject.toml
-├── config/                   YAML configs (example_bm_blood.yaml)
+├── config/                   YAML configs (Configuration.yaml)
 ├── src/facsverse/
 │   ├── io.py                 workspace → AnnData
 │   ├── wsp_xml.py            .wsp XML reader (groups, keywords, FlowJo counts)

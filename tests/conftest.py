@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from facsverse import gating as G  # noqa: E402
 
 DATA = ROOT / "Data"
-CONFIG = ROOT / "config" / "example_bm_blood.yaml"
+CONFIG = ROOT / "config" / "Configuration.yaml"
 
 
 @pytest.fixture

@@ -264,7 +264,13 @@ def figure(width: str | float = "single", height: float = 60, nrows: int = 1, nc
 
 def save_figure(fig, name: str, outdir: str | Path = "results/figures", formats: Iterable[str] = ("pdf", "png"),
                 dpi: int = 300, close: bool = False) -> list[Path]:
-    """Save ``fig`` as ``outdir/name.<fmt>`` for every format. Returns the paths."""
+    """Save ``fig`` as ``outdir/name.<fmt>`` for every format. Returns the paths.
+
+    ``fig`` can also be an Axes (e.g. what ``plot_embedding`` returns); its
+    figure is saved.
+    """
+    if not hasattr(fig, "savefig") and hasattr(fig, "figure"):
+        fig = fig.figure
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     paths = []

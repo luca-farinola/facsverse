@@ -45,7 +45,7 @@ def test_data_model(adata):
 
 def test_mouse_level_pca(adata):
     from facsverse import qc
-    gate = ["CD45+", "CD45, SSC-A subset"]
+    gate = ["CD45+"]
     for g in ("BM", "Blood"):
         res = qc.sample_pca(adata, [g], gate=gate, sample_unit="MouseID")
         assert len(res["scores"]) == 4

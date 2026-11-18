@@ -37,49 +37,69 @@ def frequencies(adata, annotation_key: str, sample_key: str = "sample_id", drop:
     return long.merge(meta, left_on=sample_key, right_index=True, how="left")
 
 
+def condition_levels(values: pd.Series) -> list:
+    """Levels of a condition column: category order if categorical, else sorted."""
+    if hasattr(values, "cat"):
+        return [c for c in values.cat.categories if (values == c).any()]
+    return sorted(pd.unique(values.dropna()), key=str)
+
+
 def compare_groups(
     freq: pd.DataFrame,
     compare_by: str,
     within: str | None = "wsp_group",
     test: str = "mannwhitney",
     min_n: int = 3,
+    pairs: list[tuple] | None = None,
 ) -> pd.DataFrame:
-    """Test every population for a difference between the levels of ``compare_by``.
+    """Test every population for a difference between levels of ``compare_by``.
+
+    ``pairs`` lists the comparisons, e.g. ``[("WT_ZT2", "WT_ZT13"),
+    ("WT_ZT2", "KO_ZT2")]``. Default: the single comparison when there are two
+    levels, every pair when there are more. Each row of the result is one
+    (population, pair); ``group1``/``group2`` name the pair.
 
     ``test``: ``"mannwhitney"`` (rank-based, no distribution assumption) or
     ``"ttest"`` (Welch's t-test on logit-transformed frequencies). P values
-    are adjusted with Benjamini–Hochberg within each ``within`` level.
+    are adjusted with Benjamini–Hochberg over all populations and pairs within
+    each ``within`` level.
 
     With fewer than ``min_n`` samples per level the table is still returned
     but flagged ``low_n`` – such results are descriptive only (with 2 vs 2
     mice the smallest possible Mann–Whitney p value is 0.33).
     """
+    from itertools import combinations
+
     from scipy import stats
 
     rows = []
     groups = [None] if within is None else list(freq[within].dropna().unique())
     for g in groups:
         f = freq if g is None else freq[freq[within] == g]
-        levels = list(pd.unique(f[compare_by].dropna()))
-        if len(levels) != 2:
-            warnings.warn(f"{compare_by} has {len(levels)} levels in {g}; only 2-level comparisons are implemented.")
+        levels = condition_levels(f[compare_by])
+        if len(levels) < 2:
+            warnings.warn(f"{compare_by} has {len(levels)} level(s) in {g}: nothing to compare.")
             continue
+        todo = list(pairs) if pairs is not None else list(combinations(levels, 2))
+        todo = [(a, b) for a, b in todo if a in levels and b in levels]
         for pop, sub in f.groupby("population", observed=True):
-            a = sub.loc[sub[compare_by] == levels[0], "percent"].to_numpy(float)
-            b = sub.loc[sub[compare_by] == levels[1], "percent"].to_numpy(float)
-            if len(a) == 0 or len(b) == 0:
-                continue
-            if test == "mannwhitney":
-                p = stats.mannwhitneyu(a, b, alternative="two-sided").pvalue
-            elif test == "ttest":
-                lg = lambda x: np.log((x / 100 + 1e-4) / (1 - x / 100 + 1e-4))  # noqa: E731
-                p = stats.ttest_ind(lg(a), lg(b), equal_var=False).pvalue if min(len(a), len(b)) > 1 else np.nan
-            else:
-                raise ValueError("test must be 'mannwhitney' or 'ttest'")
-            rows.append({within or "all": g, "population": pop, f"mean_{levels[0]}": a.mean(),
-                         f"mean_{levels[1]}": b.mean(), "log2_fold_change": np.log2((b.mean() + 1e-3) / (a.mean() + 1e-3)),
-                         "n_" + str(levels[0]): len(a), "n_" + str(levels[1]): len(b), "p_value": p,
-                         "low_n": min(len(a), len(b)) < min_n})
+            for la, lb in todo:
+                a = sub.loc[sub[compare_by] == la, "percent"].to_numpy(float)
+                b = sub.loc[sub[compare_by] == lb, "percent"].to_numpy(float)
+                if len(a) == 0 or len(b) == 0:
+                    continue
+                if test == "mannwhitney":
+                    p = stats.mannwhitneyu(a, b, alternative="two-sided").pvalue
+                elif test == "ttest":
+                    lg = lambda x: np.log((x / 100 + 1e-4) / (1 - x / 100 + 1e-4))  # noqa: E731
+                    p = stats.ttest_ind(lg(a), lg(b), equal_var=False).pvalue if min(len(a), len(b)) > 1 else np.nan
+                else:
+                    raise ValueError("test must be 'mannwhitney' or 'ttest'")
+                rows.append({within or "all": g, "population": pop, "group1": la, "group2": lb,
+                             f"mean_{la}": a.mean(), f"mean_{lb}": b.mean(),
+                             "log2_fold_change": np.log2((b.mean() + 1e-3) / (a.mean() + 1e-3)),
+                             "n_" + str(la): len(a), "n_" + str(lb): len(b), "p_value": p,
+                             "low_n": min(len(a), len(b)) < min_n})
     res = pd.DataFrame(rows)
     if res.empty:
         return res

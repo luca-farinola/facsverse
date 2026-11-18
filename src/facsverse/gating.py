@@ -231,3 +231,32 @@ def subset_to_gate(adata, gate: str | list[str], copy: bool = True):
     """Return the events inside ``gate`` (union if several gates)."""
     sub = adata[gate_mask(adata, gate)]
     return sub.copy() if copy else sub
+
+
+def subset_to_groups(adata, groups: str | list[str] | None):
+    """Keep only the samples of the given WSP groups (``None`` = keep all).
+
+    Also filters ``uns["gate_counts"]``, which the gating and QC plots read
+    per sample, so that every figure shows the same samples.
+    """
+    if not groups:
+        return adata
+    from .plotting.style import colors_for
+
+    groups = [groups] if isinstance(groups, str) else list(groups)
+    colors_for(adata, "wsp_group")  # fix group colours first, so a group keeps its colour after subsetting
+    sub = adata[adata.obs["wsp_group"].isin(groups)].copy()
+    keep = set(sub.obs["sample_id"])
+    if "gate_counts" in sub.uns:
+        c = sub.uns["gate_counts"]
+        sub.uns["gate_counts"] = c[c["sample_id"].isin(keep)].reset_index(drop=True)
+    for col in ("wsp_group", "sample_id"):
+        if not hasattr(sub.obs[col], "cat"):
+            continue
+        old = list(sub.obs[col].cat.categories)
+        sub.obs[col] = sub.obs[col].cat.remove_unused_categories()
+        ukey = f"{col}_colors"
+        if ukey in sub.uns and len(sub.uns[ukey]) == len(old):
+            cmap = dict(zip(old, sub.uns[ukey]))
+            sub.uns[ukey] = np.array([cmap[c] for c in sub.obs[col].cat.categories])
+    return sub

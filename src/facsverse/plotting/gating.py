@@ -1,4 +1,4 @@
-"""Gating figures: hierarchy dendrogram + frequency heatmap, gating-strategy
+"""Gating figures: hierarchy dendrogram, gating-strategy
 panels with the WSP gates drawn on the data, and FlowKit/FlowJo concordance."""
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from collections import defaultdict
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.gridspec import GridSpec
 from matplotlib.patches import Ellipse, Polygon, Rectangle
 
 from .. import gating as G
@@ -157,23 +156,20 @@ def _limits(v: np.ndarray, var: str, adata, gate_vals: list[float]):
 
 
 # ----------------------------------------------------------------------
-# 1. gating hierarchy dendrogram + heatmap
+# 1. gating hierarchy dendrogram
 # ----------------------------------------------------------------------
 def plot_gating_tree(
     adata,
     group: str | None = None,
     value: str = "pct_parent",
-    sample_label: str | list[str] | None = None,
-    sort_by: str | list[str] | None = None,
-    annotate: bool = True,
     figsize_mm: tuple[float, float] | None = None,
-    cmap=S.SEQUENTIAL,
 ):
-    """Gating hierarchy as a horizontal dendrogram, aligned with a heatmap of
-    ``value`` (``pct_parent`` or ``pct_total``) for every sample.
+    """Gating hierarchy as a horizontal dendrogram.
 
-    The tree is drawn per WSP group because groups can have different gating
-    strategies. Node size reflects the mean number of events in the gate.
+    Each gate is labelled with the mean ``value`` (``pct_parent`` or
+    ``pct_total``) across samples. The tree is drawn per WSP group because
+    groups can have different gating strategies. Node size reflects the mean
+    number of events in the gate.
     """
     counts = adata.uns["gate_counts"]
     if group is not None:
@@ -181,27 +177,15 @@ def plot_gating_tree(
     keys = [k for k in adata.uns["gating_nodes"]["gate_key"] if k in set(counts["gate_key"])]
     pos = tree_layout(keys)
     order = sorted(keys, key=lambda k: pos[k][1])
-    mat = counts.pivot_table(index="gate_key", columns="sample_id", values=value, observed=True).reindex(order)
-    mean_n = counts.groupby("gate_key")["flowkit_count"].mean().reindex(order)
+    mean_v = counts.groupby("gate_key", observed=True)[value].mean().reindex(order)
+    mean_n = counts.groupby("gate_key", observed=True)["flowkit_count"].mean().reindex(order)
 
-    # sample order and labels
-    meta = adata.obs.groupby("sample_id", observed=True).first()
-    samples = [s for s in mat.columns]
-    if sort_by:
-        cols = [sort_by] if isinstance(sort_by, str) else list(sort_by)
-        samples = list(meta.loc[samples].sort_values(cols).index)
-    mat = mat[samples]
-    labels = short_sample_names(adata, sample_label)
-
-    n_rows, n_cols = len(order), len(samples)
+    n_rows = len(order)
     max_depth = max(p[0] for p in pos.values())
     if figsize_mm is None:
-        figsize_mm = (min(180, 60 + 8 * n_cols + 9 * max_depth), 16 + 4.6 * (n_rows + 1))
-    fig = plt.figure(figsize=(figsize_mm[0] * S.MM, figsize_mm[1] * S.MM), layout="constrained")
-    gs = GridSpec(1, 3, figure=fig, width_ratios=[max_depth * 0.55 + 2.6, 0.32 * n_cols, 0.1])
-    axt, axh, axc = fig.add_subplot(gs[0]), fig.add_subplot(gs[1]), fig.add_subplot(gs[2])
+        figsize_mm = (min(180, 40 + 13 * max_depth), 16 + 4.6 * (n_rows + 1))
+    fig, axt = plt.subplots(figsize=(figsize_mm[0] * S.MM, figsize_mm[1] * S.MM), layout="constrained")
 
-    # tree ---------------------------------------------------------------
     ys = {k: n_rows - 1 - pos[k][1] for k in keys}  # first row at the top
     root_y = n_rows  # virtual "All events" row above the first gate
     for k in keys:
@@ -219,41 +203,14 @@ def plot_gating_tree(
         axt.scatter([x], [y], s=sizes[k], c=S.CATEGORICAL[0], ec="white", lw=0.6, zorder=3)
         txt = axt.annotate(G.key_name(k), (x, y), xytext=(6, 0), textcoords="offset points",
                            ha="left", va="center", color=S.INK)
-        axt.annotate(f"{mat.loc[k].mean():.1f}%", xy=(1, 0.5), xycoords=txt, xytext=(3, 0),
+        axt.annotate(f"{mean_v[k]:.1f}%", xy=(1, 0.5), xycoords=txt, xytext=(3, 0),
                      textcoords="offset points", ha="left", va="center", fontsize=fs - 1.5,
                      color=S.INK_SECONDARY)
     axt.set_xlim(-0.3, max_depth + 2.6)
     axt.set_ylim(-0.5, n_rows + 0.5)
     axt.axis("off")
-    axt.set_title(f"Gating hierarchy{f' – {group}' if group else ''}  (mean % of parent)", loc="left")
-
-    # heatmap -----------------------------------------------------------
-    data = mat.to_numpy(dtype=float)
-    im = axh.imshow(data, aspect="auto", cmap=cmap, vmin=0, vmax=100, interpolation="nearest",
-                    extent=(-0.5, n_cols - 0.5, -0.5, n_rows - 0.5), origin="upper")
-    axh.set_xticks(range(n_cols), [labels[s] for s in samples], rotation=90)
-    axh.set_yticks([])
-    axh.set_ylim(-0.5, n_rows + 0.5)
-    for sp in axh.spines.values():
-        sp.set_visible(False)
-    axh.tick_params(axis="x", length=0)
-    # thin surface gaps between cells
-    for i in range(1, n_cols):
-        axh.axvline(i - 0.5, color="white", lw=1.0)
-    for i in range(1, n_rows):
-        axh.axhline(i - 0.5, color="white", lw=1.0)
-    if annotate:
-        for i in range(n_rows):
-            for j in range(n_cols):
-                v = data[i, j]
-                if np.isfinite(v):
-                    axh.text(j, n_rows - 1 - i, f"{v:.0f}", ha="center", va="center",
-                             fontsize=plt.rcParams["font.size"] - 2,
-                             color="white" if v > 55 else S.INK)
-    axh.set_title("% of parent" if value == "pct_parent" else "% of all events", loc="left")
-    cb = fig.colorbar(im, cax=axc)
-    cb.outline.set_visible(False)
-    cb.ax.tick_params(length=2)
+    what = "% of parent" if value == "pct_parent" else "% of all events"
+    axt.set_title(f"Gating hierarchy{f' – {group}' if group else ''}  (mean {what})", loc="left")
     return fig
 
 

@@ -227,7 +227,7 @@ Every step is one notebook (`notebooks/0X_*.ipynb`, generated from
 | figure | function | what to look for |
 |---|---|---|
 | Events and gate yields | `plotting.qc.plot_event_counts` | samples with few events or low singlet/analysis-gate yield |
-| **Gating hierarchy dendrogram + heatmap**, one per WSP group | `plotting.gating.plot_gating_tree` | The tree has one row per gate (depth-first), node size ∝ √(mean events) and a label with the mean % of parent. The aligned heatmap shows the % of parent per sample, with columns sorted by `compare_by`. Look for outlier samples in a gate. |
+| **Gating hierarchy dendrogram**, one per WSP group | `plotting.gating.plot_gating_tree` | The tree has one row per gate (depth-first), node size ∝ √(mean events) and a label with the mean % of parent across samples. |
 | Gating strategy on the data | `plotting.gating.plot_gating_strategy` | one panel per (parent, dimension pair) with a parent-density pseudocolour and the WSP gates and % of parent drawn on top. Axis ticks are in intensity decades, rebuilt from the WSP transforms. |
 | FlowKit vs FlowJo | `plotting.gating.plot_concordance` | points off the diagonal / above tolerance |
 | Acquisition stability | `plotting.qc.plot_time_stability` | drifts/jumps of marker medians or event rate over time. Bins more than 4 MAD from the median are flagged. |
@@ -319,7 +319,7 @@ Implemented in `facsverse/plotting/style.py`. Call `set_style()` once.
 ## 7. Extending
 | task | how |
 |---|---|
-| New experiment | copy `config/example_bm_blood.yaml`, edit `paths`, `groups`, `analysis_gate`, `sample_unit`, `compare_by`, then run the pipeline |
+| New experiment | copy `config/Configuration.yaml`, edit `paths`, `groups`, `analysis_gate`, `sample_unit`, `compare_by`, then run the pipeline |
 | Align different gating trees | `import.population_names: {"CD45, SSC-A subset": "CD45+"}`. Matching renamed gates are merged, and the trees then share keys. |
 | New metadata | add keywords in FlowJo (Workspace → Keywords). They appear automatically as `obs` columns. |
 | New clustering method | add `run_<method>(adata, ..., key=...)` to `clustering.py` writing a categorical `obs[key]`. `compare_to_gates`, the heatmaps and notebook 05 then work unchanged. |

@@ -1,6 +1,6 @@
 """Execute notebooks 01-05 in order with papermill.
 
-    python tools/run_pipeline.py --config config/example_bm_blood.yaml [--from 3] [--to 5]
+    python tools/run_pipeline.py --config config/Configuration.yaml [--from 3] [--to 5]
 
 Executed copies (with outputs) are written to ``notebooks/executed/``.
 """
@@ -26,7 +26,7 @@ def main() -> int:
     import papermill as pm
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--config", default="config/example_bm_blood.yaml")
+    ap.add_argument("--config", default="config/Configuration.yaml")
     ap.add_argument("--from", dest="start", type=int, default=1)
     ap.add_argument("--to", dest="end", type=int, default=len(NOTEBOOKS))
     ap.add_argument("--kernel", default="python3")
