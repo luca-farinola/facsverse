@@ -26,15 +26,18 @@ dependencies = [
   "pyyaml>=6.0",
   "anndata>=0.10",
   "scanpy>=1.10",
-  "flowkit>=1.2",
+  "flowkit>=1.2,<1.4",   # FlowJo gating engine; tested with 1.3 (exact versions: requirements-lock.txt)
 ]
+
+[project.scripts]
+facsverse = "facsverse.cli:main"
 
 [project.optional-dependencies]
 dr = ["umap-learn>=0.5", "openTSNE>=1.0", "phate>=1.0", "harmonypy>=0.0.9"]
 clustering = ["flowsom>=0.2", "igraph>=0.10", "leidenalg>=0.10"]
 notebooks = ["jupyterlab", "ipykernel", "papermill>=2.4"]
 docs = ["reportlab>=4.0"]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "nbformat>=5"]
 all = ["facsverse[dr,clustering,notebooks,docs,dev]"]
 
 [project.urls]
@@ -46,4 +49,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-p no:cacheprovider"
-markers = ["integration: needs the example data in Data/ (skipped if absent)"]
+markers = [
+  "integration: imports a real workspace (synthetic data, and the example data in Data/ when downloaded)",
+  "notebooks: runs notebooks 01-05 on synthetic data with papermill (needs the dr, clustering and notebooks extras)",
+]

@@ -29,7 +29,7 @@ dependencies:
   - pytest
   - pip
   - pip:
-      - flowkit>=1.2
+      - flowkit>=1.2,<1.4           # exact tested versions: requirements-lock.txt
       - phate
       - flowsom
       - -e .

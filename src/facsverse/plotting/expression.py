@@ -19,7 +19,8 @@ def _scale(M: pd.DataFrame, how: str) -> pd.DataFrame:
 
 
 def plot_cluster_heatmap(adata, key: str, markers: list[str], layer: str | None = "transformed",
-                         scale: str = "minmax", dendrogram: bool = True, show_size: bool = True, method: str = "average"):
+                         scale: str = "minmax", dendrogram: bool = True, show_size: bool = True, method: str = "average",
+                         cmap=None, color: str | None = None):
     """Median marker expression per cluster/population.
 
     ``scale='minmax'`` maps each marker to 0–1 across clusters (sequential
@@ -44,8 +45,9 @@ def plot_cluster_heatmap(adata, key: str, markers: list[str], layer: str | None 
         order = dn["leaves"][::-1]
         axd.axis("off")
     axh = fig.add_subplot(gs[1])
-    cmap, vmin, vmax = (S.SEQUENTIAL, 0, 1) if scale != "zscore" else (S.DIVERGING, -2.5, 2.5)
-    im = axh.imshow(Z.to_numpy()[order], aspect="auto", cmap=cmap, vmin=vmin, vmax=vmax, interpolation="nearest")
+    default_cmap, vmin, vmax = (S.SEQUENTIAL, 0, 1) if scale != "zscore" else (S.DIVERGING, -2.5, 2.5)
+    im = axh.imshow(Z.to_numpy()[order], aspect="auto", cmap=cmap or default_cmap, vmin=vmin, vmax=vmax,
+                    interpolation="nearest")
     for i in range(1, n_c):
         axh.axvline(i - 0.5, color="white", lw=0.8)
     for i in range(1, n_r):
@@ -61,7 +63,7 @@ def plot_cluster_heatmap(adata, key: str, markers: list[str], layer: str | None 
     if show_size:
         axs = fig.add_subplot(gs[2], sharey=axh)
         pct = 100 * sizes.iloc[order] / sizes.sum()
-        axs.barh(range(n_r), pct.values, height=0.7, color=S.CATEGORICAL[0], ec="none")
+        axs.barh(range(n_r), pct.values, height=0.7, color=color or S.CATEGORICAL[0], ec="none")
         axs.set_xlabel("% cells")
         axs.tick_params(axis="y", left=False, labelleft=False)
         axs.spines["left"].set_visible(False)
@@ -69,14 +71,24 @@ def plot_cluster_heatmap(adata, key: str, markers: list[str], layer: str | None 
     return fig
 
 
-def plot_population_heatmap(profile: dict, cluster_markers: bool = False, show_values: bool = False):
+def plot_population_heatmap(profile: dict, cluster_markers: bool = False, show_values: bool = False,
+                            colors: dict | None = None, cmap=None, bar_color: str | None = None,
+                            title: str | None = None, show_stats: bool = False,
+                            cell_mm: tuple[float, float] = (7.0, 5.0)):
     """Heatmap of one population across samples, from :func:`facsverse.qc.population_profile`.
 
     Rows = samples (e.g. mice) ordered by the dendrogram on the left; a
-    colour strip shows ``compare_by``; columns = markers; colour = the
-    per-marker scaled median (z-score across samples by default, so the
-    heatmap shows how mice *differ*, not which markers are bright). The bar
-    on the right is the number of cells behind each median.
+    colour strip shows ``compare_by`` (``colors={level: colour}`` to change
+    it); columns = markers; colour = the per-marker scaled median (z-score
+    across samples by default, so the heatmap shows how mice *differ*, not
+    which markers are bright; ``cmap`` to change it). The bars on the right
+    are the number of cells behind each median.
+
+    The layout is fixed in millimetres (``cell_mm`` = width, height of one
+    cell) and the figure grows with the number of markers and samples, so
+    labels never overlap the plots. The title is the population name
+    (``title`` to change it); ``show_stats=True`` adds the agreement of the
+    dendrogram with ``compare_by`` (ARI, permutation p) below it.
     ``cluster_markers=True`` also orders the markers by similarity.
     """
     from matplotlib.patches import Patch
@@ -94,31 +106,63 @@ def plot_population_heatmap(profile: dict, cluster_markers: bool = False, show_v
     meta = profile["meta"].iloc[order]
     has_cond = bool(cond) and cond in meta
     has_tree = profile["linkage"] is not None
+    row_labels = [str(v) for v in profile["labels"].iloc[order]]
+    cmap_c = S.merge_colors(S.stable_color_map(meta[cond].dropna()), colors) if has_cond else {}
 
-    fig = plt.figure(figsize=(min(180, 55 + 6.5 * n_c) * S.MM, (30 + 5.2 * n_r) * S.MM), layout="constrained")
-    gs = fig.add_gridspec(1, 4, width_ratios=[1.2 if has_tree else 0.001, 0.35 if has_cond else 0.001, 0.8 * n_c / 4, 1.3],
-                          wspace=0.01)
+    # ---- layout in mm --------------------------------------------------------
+    fs = plt.rcParams["font.size"]
+    ch = 0.62 * fs * 25.4 / 72                     # width of one character (mm)
+    cw, rh = cell_mm
+    heat_w = max(n_c * cw, 30.0)
+    heat_h = n_r * rh
+    tree_w = 16.0 if has_tree else 0.0
+    strip_w = 3.5 if has_cond else 0.0
+    lab_w = max(len(t) for t in row_labels) * ch + 3
+    bar_w = 22.0
+    leg_w = (max([len(str(cond))] + [len(str(k)) for k in cmap_c]) * ch + 9) if has_cond else 0.0
+    marker_h = max([len(str(c)) for c in cols] + [len(str(cond)) if has_cond else 0]) * ch + 3
+    title_h = 9.0 + (4.0 if show_stats else 0.0)
+    cbar_h = 3.0
+    x0 = 3.0
+    x_tree = x0
+    x_strip = x_tree + tree_w + (1.0 if has_tree else 0.0)
+    x_heat = x_strip + strip_w + (1.2 if has_cond else 0.0)
+    x_bar = x_heat + heat_w + lab_w + 3
+    x_leg = x_bar + bar_w + 4
+    W = x_leg + leg_w + 2
+    y_cbar = 10.0                                   # room for the colour-bar ticks and label below it
+    y_heat = y_cbar + cbar_h + 3 + marker_h
+    H = y_heat + heat_h + title_h
+    fig = plt.figure(figsize=(W * S.MM, H * S.MM))
+
+    def add(x, y, w, h):
+        return fig.add_axes([x / W, y / H, w / W, h / H])
+
+    # ---- dendrogram and condition strip --------------------------------------
     if has_tree:
-        axd = fig.add_subplot(gs[0])
+        axd = add(x_tree, y_heat, tree_w, heat_h)
         dendro(profile["linkage"], orientation="left", ax=axd, no_labels=True, color_threshold=0,
                above_threshold_color=S.INK_SECONDARY)
-        axd.invert_yaxis()  # leaf 0 at the top, like the heatmap rows
+        axd.set_ylim(10 * n_r, 0)                   # leaf i at row i (scipy puts leaves at 5, 15, 25, ...)
         axd.axis("off")
-    axh = fig.add_subplot(gs[2])
     if has_cond:
-        axc = fig.add_subplot(gs[1], sharey=axh)
-        cmap_c = S.stable_color_map(meta[cond].dropna())
+        axc = add(x_strip, y_heat, strip_w, heat_h)
         rgb = [[mcolors.to_rgb(cmap_c.get(str(v), S.NEUTRAL))] for v in meta[cond].astype(str)]
         axc.imshow(rgb, aspect="auto", interpolation="nearest")
         axc.set_xticks([0], [cond], rotation=90)
-        axc.tick_params(length=0, labelleft=False)
+        axc.set_yticks([])
+        axc.tick_params(length=0)
         for sp in axc.spines.values():
             sp.set_visible(False)
+
+    # ---- heatmap -------------------------------------------------------------
+    axh = add(x_heat, y_heat, heat_w, heat_h)
     scale = profile["scale"]
-    cmap, vmin, vmax = (S.DIVERGING, -2, 2) if scale == "zscore" else (S.SEQUENTIAL, None, None)
+    default_cmap, vmin, vmax = (S.DIVERGING, -2, 2) if scale == "zscore" else (S.SEQUENTIAL, None, None)
     if scale == "minmax":
         vmin, vmax = 0, 1
-    im = axh.imshow(Z.to_numpy(dtype=float), aspect="auto", cmap=cmap, vmin=vmin, vmax=vmax, interpolation="nearest")
+    im = axh.imshow(Z.to_numpy(dtype=float), aspect="auto", cmap=cmap or default_cmap, vmin=vmin, vmax=vmax,
+                    interpolation="nearest")
     for i in range(1, n_c):
         axh.axvline(i - 0.5, color="white", lw=0.8)
     for i in range(1, n_r):
@@ -127,39 +171,55 @@ def plot_population_heatmap(profile: dict, cluster_markers: bool = False, show_v
         Mo = M.iloc[order][cols].to_numpy()
         for i in range(n_r):
             for j in range(n_c):
-                axh.text(j, i, f"{Mo[i, j]:.0f}", ha="center", va="center", fontsize=plt.rcParams["font.size"] - 2.5,
-                         color=S.INK)
+                axh.text(j, i, f"{Mo[i, j]:.0f}", ha="center", va="center", fontsize=fs - 2.5, color=S.INK)
     axh.set_xticks(range(n_c), cols, rotation=90)
-    axh.set_yticks(range(n_r), list(profile["labels"].iloc[order]))
-    axh.tick_params(length=0)
+    axh.yaxis.tick_right()
+    axh.set_yticks(range(n_r), row_labels)
+    axh.tick_params(length=0, pad=2)
     for sp in axh.spines.values():
         sp.set_visible(False)
-    cb = fig.colorbar(im, ax=axh, location="bottom", shrink=0.35, aspect=12, pad=0.01)
-    cb.outline.set_visible(False)
-    cb.set_label({"zscore": "median, z-score across samples", "minmax": "median, scaled 0–1 across samples"}
-                 .get(scale, "median"))
 
-    axs = fig.add_subplot(gs[3], sharey=axh)
-    axs.barh(range(n_r), profile["n_cells"].iloc[order].to_numpy(), height=0.7, color=S.INK_SECONDARY, ec="none")
+    # ---- colour bar ----------------------------------------------------------
+    cb_w = min(heat_w, max(30.0, 0.6 * heat_w))
+    cax = add(x_heat, y_cbar, cb_w, cbar_h)
+    cb = fig.colorbar(im, cax=cax, orientation="horizontal")
+    cb.outline.set_visible(False)
+    if scale == "zscore":
+        cb.set_ticks([-2, -1, 0, 1, 2])
+    cb.ax.tick_params(length=2, labelsize=fs - 1)
+    cb.set_label({"zscore": "median, z-score across samples", "minmax": "median, scaled 0-1 across samples"}
+                 .get(scale, "median"), fontsize=fs - 0.5)
+
+    # ---- cells per sample ----------------------------------------------------
+    axs = add(x_bar, y_heat, bar_w, heat_h)
+    axs.barh(range(n_r), profile["n_cells"].iloc[order].to_numpy(), height=0.7,
+             color=bar_color or S.INK_SECONDARY, ec="none")
+    axs.set_ylim(n_r - 0.5, -0.5)
     axs.set_xlabel("cells")
     axs.tick_params(axis="y", left=False, labelleft=False)
     axs.spines["left"].set_visible(False)
+    axs.xaxis.set_major_locator(plt.MaxNLocator(3))
     S.detach_axes(axs, left=False)
 
-    pop = " + ".join(map(str, profile["population"]))
-    unit = profile["sample_unit"] or "sample"
-    title = f"{profile['key']} = {pop}: median expression per {unit}"
-    if profile["ari"] is not None:
-        title += f"\ntree cut in {meta[cond].nunique()} branches vs {cond}: ARI = {profile['ari']:.2f}, " \
-                 f"permutation p = {profile['p_perm']:.2f}"
-    axh.set_title(title, loc="left")
+    # ---- legend and title ----------------------------------------------------
     if has_cond:
-        handles = [Patch(fc=c, ec="none", label=k) for k, c in cmap_c.items()]
-        axs.legend(handles=handles, title=cond, loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False)
+        axl = add(x_leg, y_heat, leg_w, heat_h)
+        axl.axis("off")
+        handles = [Patch(fc=c, ec="none", label=str(k)) for k, c in cmap_c.items()]
+        axl.legend(handles=handles, title=cond, loc="upper left", bbox_to_anchor=(0, 1), frameon=False,
+                   borderaxespad=0)
+    pop = title if title is not None else " + ".join(map(str, profile["population"]))
+    fig.text(x0 / W, (H - 2.0) / H, pop, ha="left", va="top", fontsize=plt.rcParams["axes.titlesize"],
+             fontweight="bold")
+    if show_stats and profile["ari"] is not None:
+        fig.text(x0 / W, (H - 7.5) / H,
+                 f"dendrogram vs {cond}: ARI = {profile['ari']:.2f}, permutation p = {profile['p_perm']:.2f}",
+                 ha="left", va="top", fontsize=fs - 1, color=S.INK_SECONDARY)
     return fig
 
 
-def plot_dotplot(adata, key: str, markers: list[str], layer: str | None = "transformed", thresholds: dict | None = None):
+def plot_dotplot(adata, key: str, markers: list[str], layer: str | None = "transformed", thresholds: dict | None = None,
+                 cmap=None):
     """Dot plot: colour = scaled median expression, size = % of cells above the
     marker's Otsu threshold (an automatic positive/negative cut)."""
     layer = layer if (layer and layer in adata.layers) else None
@@ -169,7 +229,7 @@ def plot_dotplot(adata, key: str, markers: list[str], layer: str | None = "trans
     fig, ax = S.figure(min(180, 40 + 6 * n_c), 22 + 5 * n_r)
     yy, xx = np.meshgrid(np.arange(n_r), np.arange(n_c), indexing="ij")
     sc_ = ax.scatter(xx.ravel(), yy.ravel(), s=4 + 70 * frac.to_numpy().ravel(), c=med.to_numpy().ravel(),
-                     cmap=S.SEQUENTIAL, vmin=0, vmax=1, ec=S.GRID, lw=0.3)
+                     cmap=cmap or S.SEQUENTIAL, vmin=0, vmax=1, ec=S.GRID, lw=0.3)
     ax.set_xticks(range(n_c), med.columns, rotation=90)
     ax.set_yticks(range(n_r), med.index.astype(str))
     ax.set_xlim(-0.6, n_c - 0.4)
@@ -187,13 +247,13 @@ def plot_dotplot(adata, key: str, markers: list[str], layer: str | None = "trans
     return fig
 
 
-def plot_confusion(table: pd.DataFrame, title: str = "", scores: dict | None = None):
+def plot_confusion(table: pd.DataFrame, title: str = "", scores: dict | None = None, cmap=None):
     """Rows = clusters, columns = manual populations, value = fraction of the cluster."""
     n_r, n_c = table.shape
     fig, ax = S.figure(min(180, 40 + 6 * n_c), 26 + 4.6 * n_r)
     order = table.to_numpy().argmax(axis=1).argsort(kind="stable")
     T = table.iloc[order]
-    im = ax.imshow(T.to_numpy(), aspect="auto", cmap=S.SEQUENTIAL, vmin=0, vmax=1, interpolation="nearest")
+    im = ax.imshow(T.to_numpy(), aspect="auto", cmap=cmap or S.SEQUENTIAL, vmin=0, vmax=1, interpolation="nearest")
     for i in range(n_r):
         for j in range(n_c):
             v = T.iat[i, j]
@@ -217,14 +277,14 @@ def plot_confusion(table: pd.DataFrame, title: str = "", scores: dict | None = N
     return fig
 
 
-def plot_kmeans_scan(scan: pd.DataFrame, chosen: int | None = None):
+def plot_kmeans_scan(scan: pd.DataFrame, chosen: int | None = None, color: str | None = None):
     """Elbow (inertia) and silhouette versus k, side by side (never on a dual axis)."""
     fig, (a1, a2) = S.figure("single", 48, 1, 2)
-    a1.plot(scan["k"], scan["inertia"], color=S.CATEGORICAL[0], marker="o", ms=3)
+    a1.plot(scan["k"], scan["inertia"], color=color or S.CATEGORICAL[0], marker="o", ms=3)
     a1.set_xlabel("k")
     a1.set_ylabel("Inertia (within-cluster SS)")
     a1.ticklabel_format(axis="y", style="sci", scilimits=(0, 0))
-    a2.plot(scan["k"], scan["silhouette"], color=S.CATEGORICAL[0], marker="o", ms=3)
+    a2.plot(scan["k"], scan["silhouette"], color=color or S.CATEGORICAL[0], marker="o", ms=3)
     a2.set_xlabel("k")
     a2.set_ylabel("Silhouette score")
     for ax in (a1, a2):

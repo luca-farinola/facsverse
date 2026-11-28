@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 import pytest
 
 from facsverse import gating as G
@@ -73,3 +74,66 @@ def test_drop_populations_keeps_colours(synthetic_adata):
     with pytest.raises(KeyError):
         G.drop_populations(a, ["not a population"])
 
+
+
+def test_same_name_in_one_tree_gets_a_longer_label():
+    keys = ["L", "L > T", "L > T > CD4+", "L > NKT", "L > NKT > CD4+", "M", "M > T", "M > T > CD4+"]
+    groups = {k: {"BM"} for k in keys[:5]} | {k: {"Blood"} for k in keys[5:]}
+    lab = G.unique_labels(keys, groups)
+    assert lab["L > T > CD4+"] == "T > CD4+" and lab["L > NKT > CD4+"] == "NKT > CD4+"
+    assert lab["M > T > CD4+"] == "T > CD4+"           # same population in the other group: same label
+    assert lab["L > T"] == "T" and G.name_collisions(lab) == {"CD4+": ["NKT > CD4+", "T > CD4+"]}
+    # the same name in two groups only (e.g. two tissues) is not a collision
+    assert G.unique_labels(["A > X", "B > X"], {"A > X": {"g1"}, "B > X": {"g2"}}) == {"A > X": "X", "B > X": "X"}
+    m = pd.DataFrame({k: [True] * 2 for k in ["L", "L > T", "L > T > CD4+"]})
+    assert list(G.assign_leaf_labels(m, labels_for={"L > T > CD4+": "T > CD4+"})[0]) == ["T > CD4+"] * 2
+
+
+def test_resolve_by_path_end_and_warn_on_ambiguous_name():
+    import anndata as ad
+    keys = ["L", "L > T", "L > T > CD4+", "L > NKT", "L > NKT > CD4+"]
+    a = ad.AnnData(np.zeros((3, 1), np.float32))
+    a.obsm["gates"] = pd.DataFrame(np.ones((3, len(keys)), bool), columns=keys, index=a.obs_names)
+    a.uns["gating_nodes"] = pd.DataFrame({"gate_key": keys, "groups": "BM"})
+    assert G.resolve_gates(a, "T/CD4+") == ["L > T > CD4+"]
+    assert G.resolve_gates(a, "NKT > CD4+") == ["L > NKT > CD4+"]
+    with pytest.warns(UserWarning, match="several gates of the same tree"):
+        assert len(G.resolve_gates(a, "CD4+")) == 2
+    assert G.lineage("L > T > CD4+") == ["L", "L > T", "L > T > CD4+"]
+
+
+def _tree_adata():
+    """Group g1: Cells > {T > {CD4+}, B}; group g2: Cells > T (T is terminal in g2)."""
+    import anndata as ad
+    paths = ["Cells > T > CD4+", "Cells > T", "Cells > B", "Cells", "ungated", "Cells > T"]
+    groups = ["g1", "g1", "g1", "g1", "g1", "g2"]
+    a = ad.AnnData(np.zeros((6, 1), np.float32))
+    a.obs["wsp_group"] = pd.Categorical(groups)
+    a.obs["flowjo_population_path"] = pd.Categorical(paths)
+    a.obs["flowjo_population"] = pd.Categorical([p.split(" > ")[-1] for p in paths])
+    a.uns["gating_nodes"] = pd.DataFrame({
+        "gate_key": ["Cells", "Cells > T", "Cells > T > CD4+", "Cells > B"],
+        "parent_key": ["", "Cells", "Cells > T", "Cells"],
+        "groups": ["g1;g2", "g1;g2", "g1", "g1"]})
+    return a
+
+
+def test_terminal_mask_per_group():
+    a = _tree_adata()
+    # CD4+ and B are terminal; T is a parent in g1 but terminal in g2; Cells and ungated are not terminal
+    assert list(G.terminal_mask(a)) == [True, False, True, False, False, True]
+    kept = G.drop_non_terminal(a)
+    assert kept.n_obs == 3 and "ungated" not in set(kept.obs["flowjo_population"])
+    assert G.drop_non_terminal(a, ungated=False).n_obs == 4
+
+
+def test_filter_populations_is_recorded_and_replayed():
+    a = _tree_adata()
+    f = G.filter_populations(a, ["B"], terminal_only=True)
+    assert set(f.obs["flowjo_population"]) == {"CD4+", "T"}
+    assert G.population_filters(f) == {"exclude_populations": ["B"], "terminal_only": True}
+    again = G.filter_populations(a, like=f)                  # what notebook 04 does with notebook 03's subsample
+    assert list(again.obs_names) == list(f.obs_names)
+    assert G.filter_populations(a) is a                      # nothing to do
+    with pytest.raises(KeyError):
+        G.filter_populations(a, ["typo"])

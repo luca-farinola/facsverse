@@ -6,6 +6,11 @@ here, then run::
 
     python tools/build_notebooks.py
 
+The notebooks are written **without outputs**: they are examples for
+other users, and ``tests/test_notebooks_in_sync.py`` fails when the
+committed ``.ipynb`` files differ from what this script writes. Run your own
+analysis in a copy, or commit only the regenerated (output-free) files.
+
 Each notebook has a ``parameters`` cell (papermill) with ``config_path``.
 """
 from __future__ import annotations
@@ -29,7 +34,31 @@ def code(src: str, tags: list[str] | None = None):
     return c
 
 
-PARAMS = code('config_path = "../config/Configuration.yaml"', tags=["parameters"])
+PARAMS = code('''
+# Your experiment's YAML config, relative to this notebook. The default is the example
+# data set from Zenodo: download it once with `python tools/download_data.py`.
+config_path = "../config/Configuration.yaml"
+''', tags=["parameters"])
+
+
+def terminal_switch(obj: str, note: str) -> list:
+    """The optional "terminal gates only" step offered in several notebooks (off by default)."""
+    return [
+        md(f"""
+### Optional: keep only the final populations of the gating tree
+
+Set `TERMINAL_ONLY = True` and rerun from here to drop the events that do not
+reach a terminal gate: `ungated` events and events that stop at a gate with
+child gates (e.g. `CD3+` cells that are neither `CD4+` nor `CD8+`). {note}
+"""),
+        code(f'''
+TERMINAL_ONLY = False
+if TERMINAL_ONLY:
+    n_before = {obj}.n_obs
+    {obj} = fv.filter_populations({obj}, terminal_only=True)
+    print(f"{{n_before - {obj}.n_obs:,}} events dropped; {{{obj}.n_obs:,}} left")
+'''),
+    ]
 
 
 def setup(fig_sub: str) -> nbf.NotebookNode:
@@ -47,11 +76,17 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 import facsverse as fv
-from facsverse import qc, dr, clustering, abundance
+from facsverse import qc, dr, clustering, abundance, gating as G
 from facsverse.plotting import style as S, gating as pg, qc as pq, embedding as pe, expression as px, abundance as pa
 
 cfg = fv.load_config(config_path)
+# Settings can be changed here for this notebook only (the YAML is not modified), e.g.
+#   cfg.analysis.exclude_markers = ["CD45", "CD11b"]
+# Later notebooks read the YAML again: repeat the change there if they depend on it.
 S.set_style(cfg.figures.font, cfg.figures.fontsize)
+# Colours of categories in every figure (conditions, groups, populations, ...), e.g.
+#   S.set_colors({{"ConditionA": "#8a8985", "ConditionB": "#d03b3b"}})
+# One figure only: colors={{...}} (categories), color=... or cmap=... in the plot call.
 FIG = cfg.figures_dir / "{fig_sub}"
 
 def save(fig, name):
@@ -84,6 +119,20 @@ All settings come from the YAML config (`config_path` below).
     PARAMS,
     setup("01_import"),
     md("""
+## 0. Check the config
+
+The same check as `facsverse check --config <yaml>` on the command line: it
+reads only the workspace and the file names, so problems show up before the
+long import.
+"""),
+    code('''
+from facsverse.check import check_config
+
+report = check_config(cfg)
+print(report)
+assert report.ok, "fix the problems listed above (in the YAML or the workspace) first"
+'''),
+    md("""
 ## 1. What is inside the workspace?
 
 `parse_wsp` reads the XML of the workspace directly: the groups, the samples
@@ -112,11 +161,14 @@ paths `A/B/C` from the table (a path wins over a name); values are the names
 you want. Gates not listed keep their WSP name. Renaming two gates to the same
 name merges them, which is how you align gate trees that differ between
 groups (e.g. `"CD45, SSC-A subset"` in one group and `"CD45+"` in the other).
+
+Renames in `import.population_names` of the YAML are applied as well: the
+dictionary below is added to them and wins on the same key.
 """),
     code('''
 gates = {}
 for g, samples in info["groups"].items():
-    if g == "All Samples":  # FlowJo's built-in group
+    if g == "All Samples" or g in cfg.import_.exclude_groups:  # FlowJo's built-in group, compensation controls
         continue
     for s in samples:
         for path in info["samples"][s]["counts"]:
@@ -185,13 +237,16 @@ inspected.
 """),
     code('''
 conc = qc.concordance_table(adata)
-print(f"{(~conc['concordant']).sum()} of {len(conc)} gate counts differ by > {cfg.import_.concordance_tolerance:.0%}")
+# "differs": beyond import.concordance_tolerance; "no FlowJo count": not saved in the workspace, so not checked
+print(conc["status"].value_counts().to_string())
 conc.sort_values("rel_diff", ascending=False).head(10)
 '''),
     code('''
 fig = pg.plot_concordance(adata, tolerance=cfg.import_.concordance_tolerance)
 save(fig, "flowkit_vs_flowjo_counts")
 '''),
+    *terminal_switch("adata", "Here it shrinks `adata_all.h5ad`, but notebook 02 then draws the gating "
+                     "strategy with the kept events only. Gate counts and yields stay those of all events."),
     md("## 4. Save"),
     code('''
 path = fv.write_h5ad(adata, cfg.h5ad_all)
@@ -221,18 +276,24 @@ Before looking at biology we check the **data**:
     setup("02_qc"),
     code('''
 adata = fv.read_h5ad(cfg.h5ad_all)
-problems = fv.config.validate_against_adata(cfg, adata)
-assert not problems, problems
+fv.check_provenance(adata, cfg, "adata_all.h5ad")    # warns if it was made from another workspace
+problems = fv.validate_against_adata(cfg, adata)
+assert not problems, "\\n".join(problems)
 groups = cfg.analysis.groups or list(adata.obs["wsp_group"].cat.categories)
 adata = fv.subset_to_groups(adata, groups)   # every plot below shows only these groups
 markers = qc.dr_markers(adata, cfg.analysis.dr_markers, cfg.analysis.exclude_markers)
 print("groups:", groups, f"({adata.obs['sample_id'].nunique()} samples)")
 print("markers:", markers)
 '''),
-    md("## 1. Events per sample and yield of the key gates"),
+    md("""
+## 1. Events per sample and yield of the key gates
+
+The key gates are the gates on the way from the top of the tree to the
+analysis gate (`analysis.analysis_gate`); add any other gate name to `key_gates`.
+"""),
     code('''
-key_gates = ["Single Cells"] + ([cfg.analysis.analysis_gate] if isinstance(cfg.analysis.analysis_gate, str)
-                                else list(cfg.analysis.analysis_gate))
+analysis_keys = fv.resolve_gates(adata, cfg.analysis.analysis_gate)
+key_gates = list(dict.fromkeys(G.key_name(k) for a in analysis_keys for k in G.lineage(a)))
 fig = pq.plot_event_counts(adata, gates=key_gates, sort_by=cfg.analysis.compare_by)
 save(fig, "events_and_yields")
 '''),
@@ -262,15 +323,16 @@ for g, s in example_samples.items():
     fig = pg.plot_gating_strategy(adata, s)
     save(fig, f"gating_strategy_{g}_{s.split(' ')[0]}")
 '''),
+    *terminal_switch("adata", "Here it applies to the plots below (time stability, ridges and "
+                     "sample-level PCA) only; nothing is saved."),
     md("""
 ## 4. Acquisition stability
 
 Median of every marker in 40 consecutive time bins of each sample (centred on
 the sample's median). Flat lines = stable acquisition. Bins deviating by more
 than 4 MADs are marked in red. A systematic drift at the start of acquisition
-(as in this example data set) is common on the Aurora while the fluidics
-stabilise; if it is strong, consider excluding the first part of the run with
-a Time gate in FlowJo.
+is common (e.g. on the Aurora while the fluidics stabilise); if it is strong,
+consider excluding the first part of the run with a Time gate in FlowJo.
 """),
     code('''
 for g in groups:
@@ -350,41 +412,55 @@ nb3 = [
     md("""
 # 03 · Dimensionality reduction: PCA, UMAP, t-SNE, PHATE
 
-We keep the cells of the **analysis gate** (`analysis.analysis_gate`, here CD45⁺
+We keep the cells of the **analysis gate** (`analysis.analysis_gate`, e.g. CD45⁺
 leukocytes) of the selected groups and embed them using the DR markers.
 
+* **Populations left out**: the `flowjo_population` labels in
+  `analysis.exclude_populations` and, optionally, every event that does not
+  reach a terminal gate. Notebook 04 applies the same choice automatically.
 * **Subsampling**: an equal number of cells per sample (`dr.n_cells_per_sample`)
   so that no sample dominates; t-SNE and PHATE use a smaller subset
   (`dr.n_cells_per_sample_slow`) of the same cells.
 * **Scaling**: markers are z-scored (`dr.scale`) so every marker contributes equally.
 * **PCA** first (linear, interpretable), then a kNN graph → **UMAP**; **t-SNE**
   (openTSNE) and **PHATE** are computed on the PCA as well.
+* **Per group**: each FlowJo group (e.g. Blood, BM) also gets a UMAP of its own,
+  computed on that group's cells only; the density plots use these.
 """),
     PARAMS,
     setup("03_dr"),
     code('''
 adata = fv.read_h5ad(cfg.h5ad_all)
+fv.check_provenance(adata, cfg, "adata_all.h5ad")
 groups = cfg.analysis.groups or list(adata.obs["wsp_group"].cat.categories)
 adata = adata[adata.obs["wsp_group"].isin(groups)]
 cells = fv.subset_to_gate(adata, cfg.analysis.analysis_gate)
 del adata
+cells.obs["flowjo_population"].value_counts().rename("cells").to_frame().T   # the labels you can leave out
+'''),
+    md("""
+### Populations to leave out
+
+`analysis.exclude_populations` lists `flowjo_population` labels (leaf
+populations, see the table above) to remove, e.g. `["CD3+"]`. Look at the
+plots below, then fill it in (in the YAML, or here for a quick look) and rerun
+from this cell. `TERMINAL_ONLY = True` also drops every event that stops at a
+gate with child gates (e.g. `CD3+` cells that are neither `CD4+` nor `CD8+`).
+The choice is stored with the results, and notebook 04 applies the same one.
+"""),
+    code('''
+exclude = cfg.analysis.exclude_populations   # e.g. ["CD3+"]; [] = keep every population
+TERMINAL_ONLY = False
+cells = fv.filter_populations(cells, exclude, terminal_only=TERMINAL_ONLY)
 markers = qc.dr_markers(cells, cfg.analysis.dr_markers, cfg.analysis.exclude_markers)
 if len(groups) > 1:
     markers = qc.shared_markers(cells, groups, markers)
-print(f"{cells.n_obs:,} cells in the analysis gate; {len(markers)} markers: {markers}")
+print(f"{cells.n_obs:,} cells; {len(markers)} markers: {markers}")
 '''),
     code('''
 fast, slow = dr.run_all(cells, markers, cfg.dr)
 print(fast)
 print(slow)
-'''),
-    code('''
-# flowjo_population labels to remove from the plots and the saved results (look at the
-# plots below, then fill in and rerun from here), e.g. ["CD11b+", "CD3+"]; [] = keep all
-remove = []
-fast = fast[~fast.obs["flowjo_population"].isin(remove)].copy()
-slow = slow[~slow.obs["flowjo_population"].isin(remove)].copy()
-print(f"{fast.n_obs:,} cells (fast), {slow.n_obs:,} cells (slow)")
 '''),
     md("""
 ## PCA
@@ -416,15 +492,43 @@ fig = pe.plot_markers(fast, "umap", markers)
 save(fig, "umap_markers")
 '''),
     md("""
-Density per condition: all cells in grey, the condition's cells as a density
-plot. Differences in abundance between conditions show up as differences in
-density, without the overplotting of a coloured scatter.
+### UMAP per group
+
+A separate UMAP for each FlowJo group (e.g. Blood, BM): PCA, kNN graph and UMAP
+are computed on that group's cells only (same `dr` settings), with every DR
+marker measured in that group, including markers the other group lacks. The
+other tissue no longer shapes the map, so the group's own populations separate
+better. The coordinates cannot be compared between groups or with the combined
+UMAP above.
 """),
     code('''
+all_markers = qc.dr_markers(cells, cfg.analysis.dr_markers, cfg.analysis.exclude_markers)
+by_group = {}   # group -> its own PCA/UMAP object (like `fast`, for that group only)
 for g in groups:
-    sub = fast[fast.obs["wsp_group"] == g]
-    if cfg.analysis.compare_by:
-        fig = pe.plot_density_by(sub, "umap", cfg.analysis.compare_by)
+    cells_g = cells[cells.obs["wsp_group"] == g]
+    markers_g = qc.shared_markers(cells_g, [g], all_markers)   # the markers measured in this group
+    by_group[g], _ = dr.run_all(cells_g, markers_g, cfg.dr, slow=False)
+    print(f"{g}: {by_group[g].n_obs:,} cells; {len(markers_g)} markers: {markers_g}")
+'''),
+    code('''
+for g, ad in by_group.items():
+    ax = pe.plot_embedding(ad, "umap", "flowjo_population", panel_mm=80, title=f"UMAP · {g}")
+    save(ax.figure, f"umap_flowjo_population_{g}")
+    fig = pe.plot_markers(ad, "umap", list(ad.var_names))
+    fig.suptitle(f"UMAP · {g}")
+    save(fig, f"umap_markers_{g}")
+'''),
+    md("""
+Density per condition on each group's own UMAP: one panel per level of
+`compare_by`, its cells coloured by their density (one colour scale for all
+panels of a group). Differences in abundance between conditions show up as
+differences in density, without the overplotting of a coloured scatter.
+"""),
+    code('''
+if cfg.analysis.compare_by:
+    for g, ad in by_group.items():
+        fig = pe.plot_density_by(ad, "umap", cfg.analysis.compare_by)
+        fig.suptitle(f"UMAP · {g}")
         save(fig, f"umap_density_{cfg.analysis.compare_by}_{g}")
 '''),
     md("## t-SNE and PHATE"),
@@ -471,13 +575,15 @@ At the end **you decide** which annotation to use downstream by setting
     code('''
 fast = fv.read_h5ad(cfg.results_dir / "adata_dr.h5ad")
 slow = fv.read_h5ad(cfg.results_dir / "adata_dr_slow.h5ad")
+fv.check_provenance(fast, cfg, "adata_dr.h5ad")
 markers = list(fast.uns["dr_markers"])
 
 adata = fv.read_h5ad(cfg.h5ad_all)
 groups = cfg.analysis.groups or list(adata.obs["wsp_group"].cat.categories)
 cells = fv.subset_to_gate(adata[adata.obs["wsp_group"].isin(groups)], cfg.analysis.analysis_gate)
 del adata
-cells = cells[cells.obs["flowjo_population"].isin(fast.obs["flowjo_population"].unique())].copy()  # same populations as notebook 03
+cells = fv.filter_populations(cells, like=fast)   # leave out the same populations as notebook 03
+print("populations left out in notebook 03:", G.population_filters(fast))
 print(f"{cells.n_obs:,} cells; {fast.n_obs:,} in the DR subsample")
 '''),
     md("""
@@ -576,9 +682,12 @@ biological replicate – for the annotation chosen in
 `analysis.annotation_key`. Cells are never treated as replicates.
 
 > ⚠️ With 2 mice per condition no test can reach significance (the smallest
-> possible Mann–Whitney p value with 2 vs 2 is 0.33). The tables and plots here
-> are **descriptive**; use them to plan the number of animals of the real
-> experiment.
+> possible Mann–Whitney p value with 2 vs 2 is 0.33). Comparisons with fewer
+> than 3 animals per condition are flagged `low_n`: treat them as
+> **descriptive**, and use them to plan the number of animals.
+
+The test (`analysis.test`) and the p value shown in the figures
+(`analysis.p_column`, adjusted by default) are set in the config.
 """),
     PARAMS,
     setup("05_abundance"),
@@ -588,10 +697,20 @@ cells = fv.read_h5ad(cfg.results_dir / "adata_analysis.h5ad")
 if key not in cells.obs:  # kmeans / leiden live on the DR subsample (equal cells per sample)
     cells = fv.read_h5ad(cfg.results_dir / "adata_dr.h5ad")
     print(f"'{key}' only exists on the DR subsample: frequencies are estimated from it.")
-print(f"annotation: {key}; {cells.n_obs:,} cells")
+fv.check_provenance(cells, cfg, "the analysis object")
+print(f"annotation: {key}; {cells.n_obs:,} cells; populations left out:", G.population_filters(cells))
 '''),
+    *terminal_switch("cells", "Here it changes the frequencies below: they become % of the cells in "
+                     "terminal gates."),
+    md("""
+Percentages are relative to the cells passed: the analysis gate, without
+`ungated` events and the populations left out (notebook 03 and the switch
+above). Leaving a population out therefore raises every other percentage.
+Populations are listed per FlowJo group, and the FCS files of one
+`analysis.sample_unit` in one group are pooled into one replicate.
+"""),
     code('''
-freq = abundance.frequencies(cells, key, drop=("ungated",))
+freq = abundance.frequencies(cells, key, drop=("ungated",), unit_key=cfg.analysis.sample_unit)
 freq.to_csv(cfg.results_dir / f"frequencies_{key}.csv", index=False)
 freq.pivot_table(index="population", columns="sample_id", values="percent", observed=True).round(2)
 '''),
@@ -607,21 +726,24 @@ if cond:
     save(fig, f"composition_{key}_mean_by_{cond}")
 '''),
     code('''
-# "mannwhitney": no distribution assumption, but with 2 vs 2 the smallest possible p is 0.33
-# "ttest": Welch's t-test on logit-transformed frequencies; works with n = 2 but assumes normality
-TEST = "ttest"
+# analysis.test: "mannwhitney" (default; no distribution assumption, but with 2 vs 2 the
+#   smallest possible p is 0.33) or "ttest" (Welch's t-test on logit-transformed
+#   frequencies; works with n = 2 but assumes normality)
+TEST = cfg.analysis.test
 stats = abundance.compare_groups(freq, cfg.analysis.compare_by, within="wsp_group", test=TEST)
 # for more than 2 conditions, choose the comparisons: pairs=[("A", "B"), ("A", "C")]
 stats.to_csv(cfg.results_dir / f"stats_{key}.csv", index=False)
+print("test:", TEST)
 stats.sort_values("p_value").head(15)
 '''),
     code('''
 top = list(freq.groupby("population", observed=True)["percent"].mean().sort_values(ascending=False).index[:10])
 # bar = mean, error bar = SD, dots = samples; brackets = comparisons in `stats`
-#   p_col:    "p_value" (raw) or "p_adj" (Benjamini-Hochberg within each tissue)
+#   p_col:    analysis.p_column: "p_adj" (default; Benjamini-Hochberg within each tissue) or "p_value" (raw)
 #   annotate: "p" (the number), "stars" (ns/*/**/...) or "both"
+P_COL = cfg.analysis.p_column
 fig = pa.plot_abundance_bars(freq, cfg.analysis.compare_by, populations=top, stats=stats, error="sd",
-                             p_col="p_value", annotate="p", label_points=cfg.analysis.sample_unit)
+                             p_col=P_COL, annotate="p", label_points=cfg.analysis.sample_unit)
 save(fig, f"abundance_{key}")
 # the previous box/dot version is still available:
 # fig = pa.plot_abundance_boxes(freq, cfg.analysis.compare_by, populations=top, stats=stats,
@@ -650,10 +772,13 @@ population = src.obs[pop_key].value_counts().index[0]   # e.g. "Ly6C+" or "8"; a
 markers = qc.dr_markers(src, cfg.analysis.dr_markers, cfg.analysis.exclude_markers)
 prof = qc.population_profile(src, population, key=pop_key, markers=markers, min_cells=20,
                              sample_unit=cfg.analysis.sample_unit, compare_by=cfg.analysis.compare_by)
-# cluster_markers=True also orders the markers; show_values=True prints the medians in the cells
+# cluster_markers=True also orders the markers; show_values=True prints the medians in the cells;
+# colors={condition: colour} for the side strip, cmap=... for the heatmap
 fig = px.plot_population_heatmap(prof, cluster_markers=False)
 tag = "".join(c if c.isalnum() or c in "+-" else "_" for c in "_".join(map(str, prof["population"])))
 save(fig, f"population_heatmap_{pop_key}_{tag}")
+if prof["ari"] is not None:   # show_stats=True also writes this under the title
+    print(f"dendrogram vs {prof['compare_by']}: ARI = {prof['ari']:.2f}, permutation p = {prof['p_perm']:.2f}")
 prof["matrix"].set_index(prof["labels"]).round(0)   # the medians behind the heatmap
 '''),
     md("""

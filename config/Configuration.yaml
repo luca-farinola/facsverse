@@ -1,59 +1,78 @@
 # =====================================================================
-# facsverse example config file 
+# facsverse config: the example data set (Zenodo) + the template for yours
+#
+# Example data: download them once into Data/ with
+#     python tools/download_data.py
+# The notebooks use this file by default.
+#
+# Your own experiment: copy this file to config/<experiment>.yaml, edit the
+# lines marked  <-- , check it with
+#     facsverse check --config config/<experiment>.yaml
+# and set config_path in the first code cell of each notebook.
+# Every key and its default is documented in ANALYSIS_SPEC.md §2.
 # =====================================================================
 
 paths:
-  wsp: ../Data/FlowjoSession.wsp
-  fcs_dir: ../Data/FCS_Files          # searched recursively; files are matched by file name,
-  fcs_glob: "**/*.fcs"                # so the paths stored inside the .wsp do not matter
-  results_dir: ../results
-  figures_dir: ../results/figures
+  wsp: ../Data/FlowjoSession.wsp              # <-- your FlowJo v10 workspace (.wsp)
+  fcs_dir: ../Data/FCS_Files                  # <-- folder with the FCS files (searched recursively). Files are
+  fcs_glob: "**/*.fcs"                        #     found by name, so the paths stored inside the .wsp do not matter
+  results_dir: ../results/{experiment}        # {experiment} = this file's name: every config gets its own folder
+  figures_dir: ""                             # "" = <results_dir>/figures
+  sample_sheet: ""                            # optional CSV: a column "sample" (FlowJo sample or FCS file name)
+                                              # plus one column per metadata field (README §4); "" = keywords only
 
 import:
-  groups: [Blood]                 # WSP groups to import (null = every group except "All Samples")
-  transform: flowjo                   # flowjo = the workspace's own biex/linear scales; or arcsinh
-  arcsinh_cofactor: 5000              # only used when transform: arcsinh (number or {channel: value})
-  layers: [compensated]               # linear layers kept next to the transformed X ([raw, compensated]
-                                      # doubles the file size; Aurora data are already unmixed)
-  max_events_per_sample: null         # e.g. 100000 to downsample at import
-  # Gate renaming (population_names) is done in notebook 01, after looking at the gate names.
-  keywords_include: null              # null = keep every user keyword from the WSP
-  keywords_exclude: []                # extra keyword names to drop
-  keywords_as_category: [MouseID]     # numeric-looking keywords to keep as categories
-  concordance_tolerance: 0.03         # warn if FlowKit and FlowJo gate counts differ by >1 %
-  strict_concordance: false
-  pool_overlaps: overlapping gates    # events inside two overlapping gates ("CD4+ & CD8+") get this label;
-                                      # the detailed labels stay in obs["flowjo_population_detailed"]
+  groups: [Blood, BM]                         # <-- FlowJo groups to import; null = all except "All Samples"
+  exclude_groups: [Compensation]              #     and these (FlowJo's single-stain controls)
+  require_all_samples: true                   # stop if a sample of these groups has no FCS file
+  transform: flowjo                           # flowjo = the workspace's own biex/linear scales; or arcsinh
+  arcsinh_cofactor: 5000                      # only for transform: arcsinh (number or {channel: value})
+  layers: [compensated]                       # linear layers kept next to X ([raw, compensated] doubles the size;
+                                              # Aurora data are already unmixed)
+  max_events_per_sample: null                 # e.g. 20000 for a quick first run
+  population_names: {}                        # optional gate renaming {WSP gate name or A/B/C path: new name};
+                                              # notebook 01 shows the gate table and can add to it
+  keywords_include: null                      # null = every user keyword of the workspace
+  keywords_exclude: []                        # extra keyword names to drop
+  keywords_as_category: [MouseID]             # <-- IMPORTANT: every ID-like keyword. Numeric-looking keywords
+                                              #     become numbers otherwise, so "07" and "7" are both 7
+  concordance_tolerance: 0.03                 # warn when FlowKit and FlowJo gate counts differ by > 3 %
+  strict_concordance: false                   # true = stop instead of warning
+  pool_overlaps: overlapping gates            # label of events inside two overlapping gates ("CD4+ & CD8+");
+                                              # the detailed labels stay in obs["flowjo_population_detailed"]
   use_mp: false
   seed: 0
 
 analysis:
-  groups: [Blood]                 # which WSP groups to analyse (null = all imported)
-  # Cells to analyse. A gate name, a full path, or a list (union). Because the
-  # two groups name their CD45 gate differently, both are listed here.
-  analysis_gate: ["CD45+"]
-  # (populations to leave out are chosen in notebook 03, after looking at the table)
-  sample_unit: MouseID                # one dot per mouse in the sample-level PCA
-  compare_by: Group                   # condition keyword (ConditionA vs ConditionB)
-  dr_markers: auto                    # or an explicit list, e.g. [CD11b, Ly6C, ...]
-  exclude_markers: [CD45]             # used for gating only, not informative inside CD45+
-  min_shared_markers: 10
-  annotation_key: flowjo_population   # flowjo_population | flowsom | kmeans | leiden
-  sample_pca_features: median         # median marker expression or population frequency
+  groups: [Blood, BM]                         # <-- groups analysed in notebooks 02-05 (null = all imported)
+  analysis_gate: ["CD45+"]                    # <-- the cells to analyse: a gate name, an A/B path, or a list
+                                              #     (union, e.g. one gate per group if they are named differently)
+  exclude_populations: []                     # flowjo_population labels left out from notebook 03 on, e.g. [CD3+]
+  sample_unit: MouseID                        # <-- keyword naming one biological replicate (one dot per mouse)
+  compare_by: Group                           # <-- keyword with the conditions to compare
+  dr_markers: auto                            # auto = fluorescence channels with a marker name ($PnS), or a list
+  exclude_markers: [CD45]                     # <-- markers used only for gating (not informative inside CD45+)
+  min_shared_markers: 10                      # min markers shared by all groups for the combined sample PCA
+                                              # (lower it for small panels)
+  annotation_key: flowjo_population           # notebook 05: flowjo_population | flowsom | kmeans | leiden
+  sample_pca_features: median                 # median marker expression or population frequency
+  test: ttest                                 # notebook 05: mannwhitney (default) or ttest (Welch on logit %,
+                                              # works with n = 2 but assumes normality)
+  p_column: p_adj                             # p shown in figures: p_adj (Benjamini-Hochberg) or p_value (raw)
 
 dr:
-  n_cells_per_sample: 20000
-  n_cells_per_sample_slow: 5000
+  n_cells_per_sample: 20000                   # PCA/UMAP subsample per sample
+  n_cells_per_sample_slow: 5000               # t-SNE/PHATE subsample per sample
   scale: true
   n_pcs: null
   n_neighbors: 15
   umap_min_dist: 0.3
   tsne_perplexity: 30
   phate_knn: 5
-  harmony_key: null                   # e.g. sample_id
+  harmony_key: null                           # e.g. sample_id to integrate batches
   seed: 0
 
-clustering:
+clustering:                                   # tuned to the example data: retune them on yours in notebook 04
   kmeans_k: 8
   kmeans_k_range: [4, 6, 8, 10, 12, 14, 16, 18, 20]
   flowsom_xdim: 10

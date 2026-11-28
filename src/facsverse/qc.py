@@ -69,8 +69,19 @@ def gate_yields(adata, gates: list[str] | None = None) -> pd.DataFrame:
 
 
 def concordance_table(adata) -> pd.DataFrame:
+    """FlowJo vs FlowKit count of every (sample, gate).
+
+    ``status`` is ``"concordant"``, ``"differs"`` (beyond
+    ``import.concordance_tolerance``) or ``"no FlowJo count"`` (the workspace
+    saved no count, so the gate could not be checked).
+    """
     c = adata.uns["gate_counts"].copy()
-    return c[["sample_id", "wsp_group", "name", "gate_key", "flowjo_count", "flowkit_count", "rel_diff", "concordant"]]
+    if "status" not in c:  # objects imported before the status column existed
+        c["status"] = np.where(c["flowjo_count"] < 0, "no FlowJo count",
+                               np.where(c["concordant"].astype(bool), "concordant", "differs"))
+        c["concordant"] = c["status"] == "concordant"
+    return c[["sample_id", "wsp_group", "name", "gate_key", "flowjo_count", "flowkit_count", "rel_diff",
+              "status", "concordant"]]
 
 
 def pseudobulk(adata, markers: list[str], by: str = "sample_id", stat: str = "median", layer: str | None = None) -> pd.DataFrame:

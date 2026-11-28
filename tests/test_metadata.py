@@ -36,5 +36,13 @@ def test_variable_keyword_sets_and_type_casting():
     assert {"Group", "MouseID", "Weight", "Operator"} <= set(tab.columns)
     assert isinstance(tab["MouseID"].dtype, pd.CategoricalDtype)       # kept as category
     assert tab["Weight"].dtype == float                                 # numeric keyword -> number
-    assert tab.loc["s1", "Operator"] == "NA"                            # absent in s1
+    assert pd.isna(tab.loc["s1", "Operator"])                           # absent in s1: missing, not a category
+    assert list(tab["Operator"].cat.categories) == ["LF"]
     assert sources["Operator"] == "workspace"
+
+
+def test_id_like_keywords_need_as_category():
+    per_sample = {s: {"MouseID": (v, "workspace")} for s, v in (("a", "07"), ("b", "7"))}
+    assert keyword_table(per_sample)[0]["MouseID"].nunique() == 1             # "07" and "7" both become 7
+    tab, _ = keyword_table(per_sample, as_category=["MouseID"])
+    assert list(tab["MouseID"].astype(str)) == ["07", "7"]

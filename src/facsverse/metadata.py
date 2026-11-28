@@ -107,8 +107,10 @@ def keyword_table(per_sample: dict[str, dict[str, tuple[str, str]]], as_category
     """Build a samples x keywords table with sensible dtypes.
 
     Numeric-looking keywords become numbers (``Weight`` -> float), unless
-    they are listed in ``as_category`` (useful for IDs such as ``MouseID``).
-    Text keywords become pandas categoricals.
+    they are listed in ``as_category``. List every ID-like keyword there
+    (``MouseID``, ``Plate``, ...): otherwise ``"07"`` and ``"7"`` both become 7.
+    Text keywords become pandas categoricals. A keyword that a sample does
+    not have is a **missing value** (NaN), never a category of its own.
 
     Returns the table and ``{keyword: source}``.
     """
@@ -131,5 +133,6 @@ def keyword_table(per_sample: dict[str, dict[str, tuple[str, str]]], as_category
         if num is not None:
             df[col] = num.values
         else:
-            df[col] = pd.Categorical(df[col].astype(str).replace("", "NA"))
+            text = df[col].astype(str)
+            df[col] = pd.Categorical(text.where(text != "", np.nan))
     return df, sources

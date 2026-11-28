@@ -163,6 +163,7 @@ def plot_gating_tree(
     group: str | None = None,
     value: str = "pct_parent",
     figsize_mm: tuple[float, float] | None = None,
+    color: str | None = None,
 ):
     """Gating hierarchy as a horizontal dendrogram.
 
@@ -200,7 +201,7 @@ def plot_gating_tree(
     fs = plt.rcParams["font.size"]
     for k in keys:
         x, y = pos[k][0], ys[k]
-        axt.scatter([x], [y], s=sizes[k], c=S.CATEGORICAL[0], ec="white", lw=0.6, zorder=3)
+        axt.scatter([x], [y], s=sizes[k], c=color or S.CATEGORICAL[0], ec="white", lw=0.6, zorder=3)
         txt = axt.annotate(G.key_name(k), (x, y), xytext=(6, 0), textcoords="offset points",
                            ha="left", va="center", color=S.INK)
         axt.annotate(f"{mean_v[k]:.1f}%", xy=(1, 0.5), xycoords=txt, xytext=(3, 0),
@@ -225,10 +226,13 @@ def plot_gating_strategy(
     panel_mm: float = 42,
     seed: int = 0,
     show_counts: bool = True,
+    cmap=None,
+    gate_color: str | None = None,
 ):
     """One panel per (parent gate, pair of dimensions): the parent's events as
     a density plot with all child gates drawn on top, in hierarchy order.
     This is the classic supplementary "gating strategy" figure.
+    ``cmap`` colours the density, ``gate_color`` the gates and their labels.
     """
     ad = adata[adata.obs["sample_id"] == sample_id]
     nodes = adata.uns["gating_nodes"]
@@ -287,7 +291,7 @@ def plot_gating_strategy(
             gy += [d.get("max") for _, g in geos if g and len(g["dims"]) > 1 for d in g["dims"][1:2]]
             gy += [v[1] for _, g in geos if g and g.get("vertices") for v in g["vertices"]]
             ylim = _limits(y, yv, adata, gy)
-            density_scatter(ax, x, y, xlim=xlim, ylim=ylim)
+            density_scatter(ax, x, y, xlim=xlim, ylim=ylim, cmap=cmap or S.DENSITY)
         else:
             ax.hist(x[np.isfinite(x)], bins=200, range=xlim, color=S.CATEGORICAL[0], histtype="stepfilled", lw=0)
             ylim = ax.get_ylim()
@@ -299,7 +303,7 @@ def plot_gating_strategy(
             lab = G.key_name(k)
             if show_counts and k in counts.index:
                 lab = f"{lab}\n{counts.loc[k, 'pct_parent']:.1f}%"
-            _draw_gate(ax, geo, xlim, ylim, lab)
+            _draw_gate(ax, geo, xlim, ylim, lab, color=gate_color or S.INK)
         ax.set_xlabel(_axis_label(adata, xv))
         ax.set_ylabel(_axis_label(adata, yv) if yv else "Events")
         scales.apply_ticks(ax, adata, x=xv, y=yv, sample_id=sample_id)
@@ -323,17 +327,20 @@ def _axis_label(adata, var: str | None) -> str:
 # ----------------------------------------------------------------------
 # 3. concordance with FlowJo
 # ----------------------------------------------------------------------
-def plot_concordance(adata, tolerance: float = 0.01, label_flagged: bool = True):
-    """FlowJo vs FlowKit event counts for every gate of every sample (log-log)."""
+def plot_concordance(adata, tolerance: float = 0.01, label_flagged: bool = True, color: str | None = None,
+                     flag_color: str | None = None):
+    """FlowJo vs FlowKit event counts for every gate of every sample (log-log).
+    ``color`` = gates within the tolerance, ``flag_color`` = gates beyond it."""
+    color, flag_color = color or S.CATEGORICAL[0], flag_color or CRITICAL
     c = adata.uns["gate_counts"]
     c = c[c["flowjo_count"] > 0]
     fig, (ax1, ax2) = S.figure("double", 62, 1, 2)
     ok = c["rel_diff"] <= tolerance
     lim = (max(1, c[["flowjo_count", "flowkit_count"]].min().min() * 0.7), c[["flowjo_count", "flowkit_count"]].max().max() * 1.4)
     ax1.plot(lim, lim, color=S.GRID, lw=0.8, zorder=0)
-    ax1.scatter(c.loc[ok, "flowjo_count"], c.loc[ok, "flowkit_count"], s=8, c=S.CATEGORICAL[0], ec="white", lw=0.3,
+    ax1.scatter(c.loc[ok, "flowjo_count"], c.loc[ok, "flowkit_count"], s=8, c=color, ec="white", lw=0.3,
                 label=f"within {tolerance:.0%}")
-    ax1.scatter(c.loc[~ok, "flowjo_count"], c.loc[~ok, "flowkit_count"], s=12, c=CRITICAL, marker="D", ec="white",
+    ax1.scatter(c.loc[~ok, "flowjo_count"], c.loc[~ok, "flowkit_count"], s=12, c=flag_color, marker="D", ec="white",
                 lw=0.3, label=f"> {tolerance:.0%} difference")
     ax1.set_xscale("log")
     ax1.set_yscale("log")
@@ -341,7 +348,7 @@ def plot_concordance(adata, tolerance: float = 0.01, label_flagged: bool = True)
     ax1.set_ylim(lim)
     ax1.set_xlabel("FlowJo count")
     ax1.set_ylabel("FlowKit count")
-    ax1.legend(loc="upper left")
+    S.legend_above(ax1)
     S.detach_axes(ax1, trim=False)
     if label_flagged:
         names = short_sample_names(adata)
@@ -351,11 +358,11 @@ def plot_concordance(adata, tolerance: float = 0.01, label_flagged: bool = True)
                          color=S.INK_SECONDARY)
     # relative difference by gate depth
     rd = 100 * c["rel_diff"]
-    ax2.axhline(100 * tolerance, color=CRITICAL, lw=0.6, ls=(0, (3, 2)))
+    ax2.axhline(100 * tolerance, color=flag_color, lw=0.6, ls=(0, (3, 2)))
     ax2.text(c["depth"].max() + 0.4, 100 * tolerance, f"{tolerance:.0%} tolerance", va="bottom", ha="right",
-             fontsize=plt.rcParams["font.size"] - 1, color=CRITICAL)
+             fontsize=plt.rcParams["font.size"] - 1, color=flag_color)
     jitter = np.random.default_rng(0).uniform(-0.15, 0.15, len(c))
-    ax2.scatter(c["depth"] + jitter, rd, s=8, c=np.where(ok, S.CATEGORICAL[0], CRITICAL), ec="white", lw=0.3)
+    ax2.scatter(c["depth"] + jitter, rd, s=8, c=np.where(ok, color, flag_color), ec="white", lw=0.3)
     ax2.set_xlabel("Gate depth in hierarchy")
     ax2.set_ylabel("|FlowKit − FlowJo| / FlowJo (%)")
     ax2.set_xticks(range(1, int(c["depth"].max()) + 1))

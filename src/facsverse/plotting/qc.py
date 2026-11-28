@@ -20,40 +20,56 @@ def _sample_order(adata, sort_by=None) -> list[str]:
 
 
 # ----------------------------------------------------------------------
-def plot_event_counts(adata, gates: list[str] | None = None, sample_label=None, sort_by=None):
-    """Left: events acquired per sample. Right: % of all events in key gates."""
+def _fmt_count(v, _=None) -> str:
+    """Event counts as 500, 1.5K, 20K, 1.2M (never two ticks with the same label)."""
+    if abs(v) >= 1e6:
+        return f"{v / 1e6:.1f}".rstrip("0").rstrip(".") + "M"
+    if abs(v) >= 1e3:
+        return f"{v / 1e3:.1f}".rstrip("0").rstrip(".") + "K"
+    return f"{v:.0f}"
+
+
+def plot_event_counts(adata, gates: list[str] | None = None, sample_label=None, sort_by=None,
+                      colors: dict | None = None, gate_colors: dict | None = None):
+    """Left: events acquired per sample. Right: % of all events in key gates.
+
+    ``colors`` = ``{WSP group: colour}`` for the bars, ``gate_colors`` =
+    ``{gate name: colour}`` for the dots. Legends sit above the panels.
+    """
     order = _sample_order(adata, sort_by)
     names = short_sample_names(adata, sample_label)
     counts = adata.uns["gate_counts"]
     total = counts.groupby("sample_id")["total_events"].first().reindex(order)
     groups = adata.obs.groupby("sample_id", observed=True)["wsp_group"].first().reindex(order)
-    gcols = S.colors_for(adata, "wsp_group")
+    gcols = S.merge_colors(S.colors_for(adata, "wsp_group"), colors)
     gates = gates or ["Single Cells"]
-    fig, (a1, a2) = S.figure("double", 18 + 5 * len(order), 1, 2, gridspec_kw={"width_ratios": [1, 1.3]})
+    dcols = S.merge_colors({g: S.CATEGORICAL[i % 8] for i, g in enumerate(gates)}, gate_colors)
+    fig, (a1, a2) = S.figure("double", 26 + 5 * len(order), 1, 2, gridspec_kw={"width_ratios": [1, 1.3]})
     y = np.arange(len(order))[::-1]
     a1.barh(y, total.values, height=0.7, color=[gcols[g] for g in groups], ec="none")
     a1.set_yticks(y, [names[s] for s in order])
     a1.set_xlabel("Events acquired")
-    a1.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v / 1e3:.0f}K" if v < 1e6 else f"{v / 1e6:.1f}M"))
+    a1.xaxis.set_major_locator(plt.MaxNLocator(4))
+    a1.xaxis.set_major_formatter(plt.FuncFormatter(_fmt_count))
     S.detach_axes(a1)
-    a1.legend(handles=S.category_handles({g: gcols[g] for g in pd.unique(groups)}, marker="s"), loc="lower right",
-              title="WSP group")
-    for i, gname in enumerate(gates):
+    S.legend_above(a1, S.category_handles({g: gcols[g] for g in pd.unique(groups)}, marker="s"),
+                   [str(g) for g in pd.unique(groups)], title="WSP group")
+    for gname in gates:
         sub = counts[counts["name"] == gname].groupby("sample_id")["pct_total"].sum().reindex(order)
-        a2.scatter(sub.values, y, s=18, color=S.CATEGORICAL[i % 8], ec="white", lw=0.4, label=gname, zorder=3)
+        a2.scatter(sub.values, y, s=18, color=dcols[gname], ec="white", lw=0.4, label=gname, zorder=3)
         for xi, yi in zip(sub.values, y):
             a2.plot([0, xi], [yi, yi], color=S.GRID, lw=0.6, zorder=1)
     a2.set_yticks(y, [names[s] for s in order])
     a2.set_xlim(0, 100)
     a2.set_xlabel("% of all events")
-    a2.legend(loc="lower right", title="Gate")
+    S.legend_above(a2, title="Gate")
     S.detach_axes(a2)
     return fig
 
 
 # ----------------------------------------------------------------------
 def plot_time_stability(adata, markers: list[str], samples: list[str] | None = None, n_bins: int = 40,
-                        sample_label=None, ncols: int = 4, normalise: bool = True):
+                        sample_label=None, ncols: int = 4, normalise: bool = True, colors: dict | None = None):
     """Median of each marker in consecutive acquisition-time bins, one line per sample.
 
     A flat line = stable acquisition. Jumps or drifts point to clogs or
@@ -64,7 +80,7 @@ def plot_time_stability(adata, markers: list[str], samples: list[str] | None = N
     panels = ["events"] + list(markers)
     nrows = math.ceil(len(panels) / ncols)
     fig, axes = S.figure("double", 34 * nrows + 10, nrows, ncols, squeeze=False, sharex=True)
-    cols = S.color_map(samples)
+    cols = S.merge_colors(S.color_map(samples), colors)   # colors = {sample_id: colour}
     for s in samples:
         b = Q.time_binned(adata, s, list(markers), n_bins=n_bins)
         flags = Q.flag_time_bins(b, list(markers))
@@ -93,7 +109,7 @@ def plot_time_stability(adata, markers: list[str], samples: list[str] | None = N
 # ----------------------------------------------------------------------
 def plot_ridges(adata, markers: list[str], gate=None, by: str | list[str] = "sample_id", color_by: str = "wsp_group",
                 n_max: int = 20000, bins: int = 120, ncols: int = 5, sample_label=None, seed: int = 0,
-                sort_by: str | list[str] | None = None):
+                sort_by: str | list[str] | None = None, colors: dict | None = None):
     """Stacked histograms for every marker (ridge plot), one ridge per row.
 
     * ``by="sample_id"`` (default): one ridge per sample. ``sort_by`` orders
@@ -132,6 +148,7 @@ def plot_ridges(adata, markers: list[str], gate=None, by: str | list[str] = "sam
         cmap = {str(k): v for k, v in S.colors_for(adata, color_by).items()}
     else:  # same colours as the sample PCA and abundance figures
         cmap = S.stable_color_map(obs[color_by].dropna())
+    cmap = {str(k): v for k, v in S.merge_colors(cmap, colors).items()}   # colors = {color_by level: colour}
     lvl_color = lvl  # row -> colour level
     rng = np.random.default_rng(seed)
     codes = row.to_numpy()
@@ -183,7 +200,7 @@ def plot_ridges(adata, markers: list[str], gate=None, by: str | list[str] = "sam
 
 # ----------------------------------------------------------------------
 def plot_sample_pca(res: dict, color_by: str | None = None, title: str | None = None, n_loadings: int = 8,
-                    show_loadings: bool = False):
+                    show_loadings: bool = False, colors: dict | None = None, color: str | None = None):
     """Samples in PC1–PC2 (labelled) and the variance explained per PC; with
     ``show_loadings=True`` a third panel shows the ``n_loadings`` features
     that weigh most on PC1 (the full table is in ``res["loadings"]``).
@@ -191,6 +208,10 @@ def plot_sample_pca(res: dict, color_by: str | None = None, title: str | None = 
     Each dot is one sample unit (e.g. a mouse). Samples close together have a
     similar overall phenotype; a separation that follows processing day,
     plate or tissue instead of biology indicates a batch effect.
+
+    ``colors={level of color_by: colour}`` changes the dot colours (e.g.
+    ``{"Control": "#8a8985", "Treated": "#d03b3b"}``); ``color`` is the colour
+    of the dots without ``color_by`` and of the variance bars.
     """
     sc_ = res["scores"]
     ev = res["explained"]
@@ -199,14 +220,14 @@ def plot_sample_pca(res: dict, color_by: str | None = None, title: str | None = 
                          gridspec_kw={"width_ratios": ratios})
     ax = axes[0]
     if color_by is not None and color_by in sc_:
-        cmap = S.stable_color_map(sc_[color_by])
+        cmap = S.merge_colors(S.stable_color_map(sc_[color_by]), colors)
         cats = list(cmap)
         for c in cats:
-            m = sc_[color_by].astype(str) == c
+            m = sc_[color_by].astype(str) == str(c)
             ax.scatter(sc_.loc[m, "PC1"], sc_.loc[m, "PC2"], s=34, color=cmap[c], ec="white", lw=0.6, label=c, zorder=3)
-        ax.legend(title=color_by, loc="best")
+        S.legend_outside(ax, title=color_by)
     else:
-        ax.scatter(sc_["PC1"], sc_["PC2"], s=34, color=S.CATEGORICAL[0], ec="white", lw=0.6, zorder=3)
+        ax.scatter(sc_["PC1"], sc_["PC2"], s=34, color=color or S.CATEGORICAL[0], ec="white", lw=0.6, zorder=3)
     for _, r in sc_.iterrows():
         ax.annotate(r["label"], (r["PC1"], r["PC2"]), xytext=(4, 3), textcoords="offset points",
                     fontsize=plt.rcParams["font.size"] - 1, color=S.INK_SECONDARY)
@@ -219,8 +240,9 @@ def plot_sample_pca(res: dict, color_by: str | None = None, title: str | None = 
     ax.set_title(title or f"Sample-level PCA ({res['feature_type']})", loc="left")
 
     ax = axes[1]
-    ax.bar(np.arange(1, len(ev) + 1), 100 * ev, width=0.65, color=S.CATEGORICAL[0], ec="none")
-    ax.set_xticks(np.arange(1, len(ev) + 1), [f"PC{i}" for i in range(1, len(ev) + 1)])
+    ax.bar(np.arange(1, len(ev) + 1), 100 * ev, width=0.65, color=color or S.CATEGORICAL[0], ec="none")
+    ax.set_xticks(np.arange(1, len(ev) + 1), [str(i) for i in range(1, len(ev) + 1)])
+    ax.set_xlabel("Principal component")
     ax.set_ylabel("% variance explained")
     S.detach_axes(ax)
     S.categorical_axis(ax, "x")
@@ -245,8 +267,12 @@ def plot_sample_pca(res: dict, color_by: str | None = None, title: str | None = 
     return fig
 
 
-def plot_sample_clustermap(res: dict, color_by: str | None = None, method: str = "average"):
-    """Hierarchical clustering of samples on their z-scored features (dendrogram + heatmap)."""
+def plot_sample_clustermap(res: dict, color_by: str | None = None, method: str = "average",
+                           colors: dict | None = None, cmap=None):
+    """Hierarchical clustering of samples on their z-scored features (dendrogram + heatmap).
+
+    ``colors={level of color_by: colour}`` for the strip, ``cmap`` for the heatmap.
+    """
     from scipy.cluster.hierarchy import dendrogram, linkage
 
     M = res["matrix"]
@@ -264,7 +290,7 @@ def plot_sample_clustermap(res: dict, color_by: str | None = None, method: str =
     order = dn["leaves"][::-1]
     axh = fig.add_subplot(gs[0, 2])
     vmax = np.nanmax(np.abs(Z.to_numpy()))
-    im = axh.imshow(Z.to_numpy()[order], aspect="auto", cmap=S.DIVERGING, vmin=-vmax, vmax=vmax,
+    im = axh.imshow(Z.to_numpy()[order], aspect="auto", cmap=cmap or S.DIVERGING, vmin=-vmax, vmax=vmax,
                     interpolation="nearest")
     axh.set_yticks(range(n_s), [labels[i] for i in order])
     axh.set_xticks(range(n_f), Z.columns, rotation=90)
@@ -275,14 +301,14 @@ def plot_sample_clustermap(res: dict, color_by: str | None = None, method: str =
     if color_by:
         axc = fig.add_subplot(gs[0, 1])
         vals = res["scores"].loc[Z.index, color_by].astype(str).to_numpy()[order]
-        cmap = S.stable_color_map(res["scores"][color_by])
+        cmap_c = {str(k): v for k, v in S.merge_colors(S.stable_color_map(res["scores"][color_by]), colors).items()}
         axc.imshow(np.array([[i] for i in range(n_s)]), aspect="auto",
-                   cmap=S.discrete_cmap([cmap[v] for v in vals]), interpolation="nearest")
+                   cmap=S.discrete_cmap([cmap_c[v] for v in vals]), interpolation="nearest")
         axc.set_xticks([])
         axc.set_yticks([])
         for sp in axc.spines.values():
             sp.set_visible(False)
-        axh.legend(handles=S.category_handles(cmap, marker="s"), title=color_by, loc="upper left",
+        axh.legend(handles=S.category_handles(cmap_c, marker="s"), title=color_by, loc="upper left",
                    bbox_to_anchor=(1.12, 1.0))
     cb = fig.colorbar(im, ax=axh, location="bottom", shrink=0.35, aspect=12, pad=0.02)
     cb.set_label("z-score across samples")

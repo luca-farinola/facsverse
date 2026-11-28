@@ -43,7 +43,7 @@ def plot_stacked_bars(freq: pd.DataFrame, colors: dict | None = None, sample_key
     if "other" in pops:
         pops.remove("other")
         pops.append("other")
-    colors = colors or S.color_map(pops)
+    colors = S.merge_colors(S.color_map(pops), colors)   # colors = {population: colour}, others automatic
     facets = [None] if facet is None else list(pd.unique(f[facet]))
     groups_all = _levels(f[group_by]) if group_by else [None]
     n_bars = max(
@@ -125,6 +125,21 @@ def _match_populations(freq: pd.DataFrame, populations) -> list:
     return [by_text[str(p)] for p in populations]
 
 
+def _panels(freq: pd.DataFrame, pops: list, within: str | None, value: str) -> list[tuple]:
+    """The (population, facet) panels to draw: only those with a value in at least
+    one sample, so a gate that does not exist in a tissue (no rows, or NaN in
+    every condition) gets no empty panel."""
+    has = freq[np.isfinite(freq[value].to_numpy(float))]
+    facets = [None] if within is None else list(pd.unique(freq[within]))
+    panels = []
+    for w in facets:
+        present = set(has["population"] if w is None else has.loc[has[within] == w, "population"])
+        panels += [(p, w) for p in pops if p in present]
+    if not panels:
+        raise ValueError(f"No values to plot: every requested population is empty ({value!r}).")
+    return panels
+
+
 def p_to_stars(p: float) -> str:
     """GraphPad-style significance label."""
     if p is None or not np.isfinite(p):
@@ -162,9 +177,8 @@ def plot_abundance_bars(freq: pd.DataFrame, compare_by: str, populations: list[s
     else:
         pops = list(freq.groupby("population", observed=True)[value].mean().sort_values(ascending=False).index)
     levels = list(levels) if levels is not None else condition_levels(freq[compare_by])
-    cmap = colors or S.stable_color_map(levels)
-    facets = [None] if within is None else list(pd.unique(freq[within]))
-    panels = [(p, w) for w in facets for p in pops]
+    cmap = {str(k): v for k, v in S.merge_colors(S.stable_color_map(levels), colors).items()}
+    panels = _panels(freq, pops, within, value)
     nrows = math.ceil(len(panels) / ncols)
     fig, axes = plt.subplots(nrows, ncols, figsize=(ncols * panel_mm * S.MM, nrows * panel_mm * 1.15 * S.MM),
                              layout="constrained", squeeze=False)
@@ -183,7 +197,7 @@ def plot_abundance_bars(freq: pd.DataFrame, compare_by: str, populations: list[s
             err = None
             if error and v.size > 1:
                 err = v.std(ddof=1) / (np.sqrt(v.size) if error == "sem" else 1)
-            ax.bar(i, m, width=0.7, color=cmap.get(lv, S.NEUTRAL), ec="none", zorder=1)
+            ax.bar(i, m, width=0.7, color=cmap.get(str(lv), S.NEUTRAL), ec="none", zorder=1)
             if err is not None:
                 ax.errorbar(i, m, yerr=err, color=S.INK, lw=0.7, capsize=2.5, capthick=0.7, zorder=2)
             jx = i + rng.uniform(-0.15, 0.15, v.size)
@@ -237,7 +251,8 @@ def plot_abundance_bars(freq: pd.DataFrame, compare_by: str, populations: list[s
         row[0].set_ylabel(ylab)
     if legend:
         from matplotlib.patches import Patch
-        fig.legend([Patch(color=cmap[lv]) for lv in levels], [str(lv) for lv in levels], title=compare_by,
+        fig.legend([Patch(color=cmap.get(str(lv), S.NEUTRAL)) for lv in levels], [str(lv) for lv in levels],
+                   title=compare_by,
                    loc="outside right upper", frameon=False)
     if stats is not None and not stats.empty and "low_n" in stats and stats["low_n"].any():
         fig.text(0.0, 0.0, f"Fewer than 3 samples per condition: p values are descriptive only ({p_col}).",
@@ -247,7 +262,7 @@ def plot_abundance_bars(freq: pd.DataFrame, compare_by: str, populations: list[s
 
 def plot_abundance_boxes(freq: pd.DataFrame, compare_by: str, populations: list[str] | None = None,
                          within: str | None = "wsp_group", stats: pd.DataFrame | None = None, ncols: int = 5,
-                         label_points: str | None = None, panel_mm: float = 34):
+                         label_points: str | None = None, panel_mm: float = 34, colors: dict | None = None):
     """One small panel per population: per-sample % as dots over a thin box, per condition.
 
     With small n every animal is shown; the box only summarises. Adjusted p
@@ -257,10 +272,9 @@ def plot_abundance_boxes(freq: pd.DataFrame, compare_by: str, populations: list[
         pops = _match_populations(freq, populations)
     else:
         pops = list(freq.groupby("population", observed=True)["percent"].mean().sort_values(ascending=False).index)
-    cmap = S.stable_color_map(freq[compare_by].dropna())
+    cmap = {str(k): v for k, v in S.merge_colors(S.stable_color_map(freq[compare_by].dropna()), colors).items()}
     levels = list(cmap)
-    facets = [None] if within is None else list(pd.unique(freq[within]))
-    panels = [(p, w) for w in facets for p in pops]
+    panels = _panels(freq, pops, within, "percent")
     nrows = math.ceil(len(panels) / ncols)
     fig, axes = plt.subplots(nrows, ncols, figsize=(ncols * panel_mm * S.MM, nrows * panel_mm * 1.05 * S.MM),
                              layout="constrained", squeeze=False)

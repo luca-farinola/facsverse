@@ -83,8 +83,45 @@ def categorical_colors(n: int) -> list[str]:
     return out[:n]
 
 
+USER_COLORS: dict[str, str] = {}   # category (as text) -> colour, set with set_colors()
+
+
+def set_colors(colors: dict | None = None, reset: bool = False) -> dict[str, str]:
+    """Choose the colour of categories **in every figure from now on**.
+
+    ``S.set_colors({"Control": "#8a8985", "Treated": "#d03b3b", "B cells": "tab:green"})``
+
+    Keys are category values compared as text (a condition, a group, a
+    population, a sample id ...); values are any matplotlib colour. Calls
+    add up; ``reset=True`` (or ``S.set_colors({}, reset=True)``) forgets them.
+    Categories not listed keep their automatic colour. A single figure can
+    also take ``colors={...}`` (categories) or ``color=``/``cmap=``.
+    """
+    if reset:
+        USER_COLORS.clear()
+    USER_COLORS.update({str(k): to_hex(v) for k, v in (colors or {}).items()})
+    return dict(USER_COLORS)
+
+
+def merge_colors(auto: dict, colors: dict | None = None) -> dict:
+    """``auto`` ({category: colour}) with :func:`set_colors` and then ``colors`` on top.
+
+    Keys are matched as text, so ``{7: "red"}`` colours the FlowSOM cluster
+    ``"7"``. Only categories present in ``auto`` change (a misspelt key is
+    ignored rather than added as an empty category).
+    """
+    out = dict(auto)
+    text = {str(k): k for k in out}
+    for over in (USER_COLORS, {str(k): v for k, v in (colors or {}).items()}):
+        for k, v in over.items():
+            if k in text:
+                out[text[k]] = to_hex(v)
+    return out
+
+
 def color_map(categories: Sequence, special: dict | None = None) -> dict:
-    """Stable ``{category: colour}``. 'ungated'/'other'/'NA' get the neutral grey."""
+    """Stable ``{category: colour}``. 'ungated'/'other'/'NA' get the neutral grey.
+    Colours chosen with :func:`set_colors` win."""
     special = {"ungated": NEUTRAL, "other": NEUTRAL, "NA": NEUTRAL, "nan": NEUTRAL,
                "overlapping gates": "#c3c2b7", **(special or {})}
     cats = [c for c in categories if str(c) not in special]
@@ -93,7 +130,8 @@ def color_map(categories: Sequence, special: dict | None = None) -> dict:
     for c in categories:
         if str(c) in special:
             out[c] = special[str(c)]
-    return out
+    return {c: out[c] for c in categories} if not USER_COLORS else \
+        {c: USER_COLORS.get(str(c), out[c]) for c in categories}
 
 
 def stable_color_map(values) -> dict:
@@ -113,10 +151,28 @@ def colors_for(adata, key: str, overwrite: bool = False) -> dict:
     cats = list(col.cat.categories) if hasattr(col, "cat") else sorted(col.dropna().unique())
     ukey = f"{key}_colors"
     if not overwrite and ukey in adata.uns and len(adata.uns[ukey]) == len(cats):
-        return dict(zip(cats, adata.uns[ukey]))
+        cmap = dict(zip(cats, adata.uns[ukey]))
+        if USER_COLORS:                     # colours chosen with set_colors() win, also for sc.pl.*
+            cmap = merge_colors(cmap)
+            if hasattr(col, "cat"):
+                adata.uns[ukey] = np.array([cmap[c] for c in cats])
+        return cmap
     cmap = color_map(cats)
     if hasattr(col, "cat"):
         adata.uns[ukey] = np.array([cmap[c] for c in cats])
+    return cmap
+
+
+def set_obs_colors(adata, key: str, colors: dict) -> dict:
+    """Store colours for the categories of ``obs[key]`` in ``adata.uns[f'{key}_colors']``.
+
+    Every figure made from this object (and ``sc.pl.*``) then uses them;
+    they are saved with the ``.h5ad``. Unlisted categories keep their colour.
+    """
+    cmap = merge_colors(colors_for(adata, key), colors)
+    col = adata.obs[key]
+    if hasattr(col, "cat"):
+        adata.uns[f"{key}_colors"] = np.array([cmap[c] for c in col.cat.categories])
     return cmap
 
 
@@ -248,11 +304,12 @@ def embedding_axes(ax, basis: str = "UMAP", arrow_frac: float = 0.16, x_label: s
                               shrinkA=0, shrinkB=0))
     ax.annotate("", xy=(arrow_frac, 0), xytext=(0, 0), **kw)
     ax.annotate("", xy=(0, arrow_frac), xytext=(0, 0), **kw)
-    fs = mpl.rcParams["font.size"] - 1
-    ax.text(arrow_frac / 2, -0.015, x_label or f"{basis}1", transform=ax.transAxes, ha="center", va="top",
-            fontsize=fs, color=INK_SECONDARY)
-    ax.text(-0.015, arrow_frac / 2, y_label or f"{basis}2", transform=ax.transAxes, ha="right", va="center",
-            rotation=90, fontsize=fs, color=INK_SECONDARY)
+    # labels start at the corner and run along their arrow (x below it, y left of it), offset in
+    # points, so they never overlap each other, however small the panel or short the arrows
+    lab = dict(xy=(0, 0), xycoords="axes fraction", textcoords="offset points",
+               fontsize=mpl.rcParams["font.size"] - 1, color=INK_SECONDARY)
+    ax.annotate(x_label or f"{basis}1", xytext=(1, -1.5), ha="left", va="top", **lab)
+    ax.annotate(y_label or f"{basis}2", xytext=(-1.5, 1), ha="right", va="bottom", rotation=90, **lab)
 
 
 def figure(width: str | float = "single", height: float = 60, nrows: int = 1, ncols: int = 1, **kwargs):
@@ -290,6 +347,18 @@ def legend_outside(ax, handles=None, labels=None, title=None, ncol: int = 1, loc
         handles, labels = ax.get_legend_handles_labels()
     return ax.legend(handles, labels, title=title, ncol=ncol, loc=loc, bbox_to_anchor=anchor,
                      markerscale=markerscale, frameon=False, **kw)
+
+
+def legend_above(ax, handles=None, labels=None, title=None, ncol: int | None = None, **kw):
+    """Legend in one row above the axes (outside the data), aligned left, without frame."""
+    if handles is None:
+        handles, labels = ax.get_legend_handles_labels()
+    ncol = ncol or max(1, len(handles))
+    leg = ax.legend(handles, labels, title=title, ncol=ncol, loc="lower left", bbox_to_anchor=(0.0, 1.02),
+                    frameon=False, borderaxespad=0.0, columnspacing=1.0, **kw)
+    if title:
+        leg._legend_box.align = "left"
+    return leg
 
 
 def category_handles(cmap: dict, marker: str = "o", size: float = 4):

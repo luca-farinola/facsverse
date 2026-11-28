@@ -13,7 +13,20 @@ sys.path.insert(0, str(ROOT / "src"))
 from facsverse import gating as G  # noqa: E402
 
 DATA = ROOT / "Data"
-CONFIG = ROOT / "config" / "Configuration.yaml"
+CONFIG = ROOT / "config" / "Configuration.yaml"          # the example data set (Zenodo, downloaded into Data/)
+
+
+@pytest.fixture(scope="session")
+def synthetic(tmp_path_factory):
+    """Synthetic workspace + FCS files + config, built once per test session (tests/synthetic_data.py)."""
+    from types import SimpleNamespace
+
+    from synthetic_data import make_dataset, write_config
+
+    d = tmp_path_factory.mktemp("synthetic")
+    wsp, fcs_dir = make_dataset(d)
+    config = write_config(d / "synthetic.yaml", wsp, fcs_dir, d / "results")
+    return SimpleNamespace(dir=d, wsp=wsp, fcs_dir=fcs_dir, config=config)
 
 
 @pytest.fixture

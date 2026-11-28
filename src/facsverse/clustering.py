@@ -85,17 +85,30 @@ def run_flowsom(
     if max_cells and X.shape[0] > max_cells:
         train = np.sort(np.random.default_rng(seed).choice(X.shape[0], max_cells, replace=False))
     ad_train = ad.AnnData(X[train], var=pd.DataFrame(index=markers))
-    fsom = fs.FlowSOM(ad_train, cols_to_use=list(range(len(markers))), xdim=xdim, ydim=ydim,
-                      n_clusters=n_clusters, seed=seed)
-    if len(train) == X.shape[0]:
-        cell = fsom.get_cell_data()
+    try:
+        fsom = fs.FlowSOM(ad_train, cols_to_use=list(range(len(markers))), xdim=xdim, ydim=ydim,
+                          n_clusters=n_clusters, seed=seed)
+        if len(train) == X.shape[0]:
+            cell = fsom.get_cell_data()
+        else:  # map every cell onto the trained SOM
+            cell = fsom.new_data(ad.AnnData(X, var=pd.DataFrame(index=markers))).get_cell_data()
         som = np.asarray(cell.obs["clustering"]).astype(int)
         meta = np.asarray(cell.obs["metaclustering"]).astype(int)
-    else:  # map every cell onto the trained SOM
-        mapped = fsom.new_data(ad.AnnData(X, var=pd.DataFrame(index=markers)))
-        cell = mapped.get_cell_data()
-        som = np.asarray(cell.obs["clustering"]).astype(int)
-        meta = np.asarray(cell.obs["metaclustering"]).astype(int)
+    except ValueError as exc:
+        # flowsom <= 0.2.2 with pandas >= 3 fails while summarising a SOM node that got no cells
+        # ("assignment destination is read-only"). The labels do not need that summary: run the
+        # same estimator FlowSOM wraps, with FlowSOM's defaults, which gives the same labels.
+        if "read-only" not in str(exc):
+            raise
+        from flowsom.models import FlowSOMEstimator
+
+        fsom = FlowSOMEstimator(xdim=xdim, ydim=ydim, rlen=10, mst=1, alpha=(0.05, 0.01), seed=seed,
+                                n_clusters=n_clusters)
+        meta = np.asarray(fsom.fit_predict(X[train])).astype(int)
+        som = np.asarray(fsom.cluster_labels_).astype(int)
+        if len(train) < X.shape[0]:
+            meta = np.asarray(fsom.predict(X)).astype(int)
+            som = np.asarray(fsom.cluster_labels_).astype(int)
     adata.obs[f"{key}_som"] = pd.Categorical((som + 1).astype(str), categories=[str(i + 1) for i in range(xdim * ydim)])
     adata.obs[key] = pd.Categorical((meta + 1).astype(str), categories=[str(i + 1) for i in range(n_clusters)])
     adata.uns[key] = {"xdim": xdim, "ydim": ydim, "n_clusters": n_clusters, "markers": np.asarray(markers, dtype=str),
