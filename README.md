@@ -232,7 +232,6 @@ fast, slow = dr.run_all(cells, markers, cfg.dr)   # fast: PCA+UMAP, slow: t-SNE+
 
 <p align="center"><img src="docs/figures/umap_metadata.png" width="85%"></p>
 <p align="center"><img src="docs/figures/umap_markers.png" width="85%"></p>
-<p align="center"><img src="docs/figures/phate_metadata.png" width="85%"></p>
 
 **One UMAP per tissue.** Each FlowJo group (here Blood and BM) also gets a
 UMAP computed on its own cells only, so the other tissue does not shape the
