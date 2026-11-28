@@ -156,14 +156,15 @@ What happened:
 * **Files located by name.** The FCS files were found under `paths.fcs_dir` by **file name**. The absolute paths inside the `.wsp` (from the PC where it was saved) are ignored.
 * **FlowJo processing replayed.** The workspace's compensation and biex transforms were applied, and every gate was evaluated.
 * **Keywords kept.** `Group` and `MouseID` became `obs` columns **with those names**. Any keyword you add in FlowJo, for example tissue weight, is picked up the same way.
-* **Leaf labels.** `flowjo_population` is the deepest gate each event belongs to (e.g. `CD4+`, `PMNs`, or `ungated` for debris).
+* **Leaf labels.** `flowjo_population` is the deepest gate each event belongs to (e.g. `CD4+`, `CD19+`, or `ungated` for debris).
 * **Counts checked.** FlowKit's count for every gate was compared with FlowJo's:
 
 <p align="center"><img src="docs/figures/flowkit_vs_flowjo_counts.png" width="85%"></p>
 
-In the example, every gate agrees within 1% except the small Blood `PMNs`
-gate in two samples (378 vs 390 events). Events lying exactly on a polygon
-edge cause differences like this. They are listed in a warning.
+In the example, every gate of every sample agrees with FlowJo within 1%. The
+small differences come from events lying exactly on a polygon edge. Gates
+that differ by more than `import.concordance_tolerance` (3% in the example)
+are listed in a warning.
 
 Select cells by gate name:
 ```python
@@ -232,6 +233,21 @@ fast, slow = dr.run_all(cells, markers, cfg.dr)   # fast: PCA+UMAP, slow: t-SNE+
 <p align="center"><img src="docs/figures/umap_metadata.png" width="85%"></p>
 <p align="center"><img src="docs/figures/umap_markers.png" width="85%"></p>
 <p align="center"><img src="docs/figures/phate_metadata.png" width="85%"></p>
+
+**One UMAP per tissue.** Each FlowJo group (here Blood and BM) also gets a
+UMAP computed on its own cells only, so the other tissue does not shape the
+map:
+
+<p align="center">
+  <img src="docs/figures/umap_flowjo_population_Blood.png" width="49%">
+  <img src="docs/figures/umap_flowjo_population_BM.png" width="49%">
+</p>
+
+On these maps, the cells of each condition are coloured by their density, so
+shifts in abundance between conditions are visible without overplotting
+(`pe.plot_density_by`):
+
+<p align="center"><img src="docs/figures/umap_density_Group_BM.png" width="85%"></p>
 
 ### 3.4 Clustering (`04_clustering.ipynb`)
 
