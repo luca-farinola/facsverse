@@ -116,11 +116,17 @@ Results land in `results/Configuration/` (objects and tables) and
 
 **Then your own data**, in short (details in [§4](#4-using-your-own-data)):
 
-1. Copy `config/Configuration.yaml` to `config/<experiment>.yaml` and point it
-   to your workspace and FCS files.
-2. `facsverse check --config config/<experiment>.yaml`.
-3. Set `config_path = "../config/<experiment>.yaml"` in the first code cell
-   of each notebook and run notebooks 01 → 05.
+1. Make a folder for the analysis **anywhere outside the facsverse folder**,
+   and copy the 5 notebooks and `config/Configuration.yaml` into it. Rename the
+   YAML, e.g. `myeloid.yaml`.
+2. In the YAML, point `paths.wsp` and `paths.fcs_dir` to your workspace and FCS
+   files, and set `paths.results_dir: results`.
+3. `facsverse check --config myeloid.yaml`.
+4. Set `config_path = "myeloid.yaml"` in the first code cell of each notebook,
+   and run notebooks 01 → 05 from that folder.
+
+The code, your raw data and your analyses stay in three separate places, and
+nothing is copied twice ([§4, Organising many analyses](#organising-many-analyses)).
 
 ---
 
@@ -338,10 +344,14 @@ fig = px.plot_population_heatmap(prof)
    - The same file name in two folders (e.g. `plate1/A1.fcs`, `plate2/A1.fcs`)
      is fine when the folder names match the paths saved in the workspace.
    - A sample without a file stops the import (`import.require_all_samples`).
-4. **Write your config.** Copy `config/Configuration.yaml` (the commented example)
-   to `config/<experiment>.yaml` and edit the lines marked `<--`:
-   - `paths.wsp`, `paths.fcs_dir`. `results_dir: ../results/{experiment}` gives
-     every config its own results folder, so experiments never overwrite each other.
+4. **Make the analysis folder and write your config.** Make a folder for this
+   analysis anywhere outside the facsverse folder (see
+   [Organising many analyses](#organising-many-analyses)). Copy the 5 notebooks
+   from `notebooks/` and `config/Configuration.yaml` (the commented example)
+   into it, rename the YAML (e.g. `myeloid.yaml`) and edit the lines marked `<--`:
+   - `paths.wsp`, `paths.fcs_dir`: absolute paths, or paths relative to the
+     YAML's folder. With `paths.results_dir: results`, the objects, tables and
+     figures stay inside the analysis folder.
    - `import.groups` (or `null` for all groups).
    - **`import.keywords_as_category`: list every ID-like keyword** (`MouseID`,
      `Plate`, …). Numeric-looking keywords are converted to numbers
@@ -364,15 +374,15 @@ fig = px.plot_population_heatmap(prof)
    (only with `transform: arcsinh`) and `dr.n_cells_per_sample`.
 6. **Check before the long import:**
    ```bash
-   facsverse check --config config/<experiment>.yaml     # or: python -m facsverse check ...
+   facsverse check --config myeloid.yaml     # in the analysis folder; or: python -m facsverse check ...
    ```
    It reads only the workspace and the file names. It reports missing files,
    samples without a condition or replicate keyword, an unknown analysis gate
    or excluded population, unnamed markers, gates without a FlowJo count, and
    results of another workspace in `results_dir`. Notebook 01 runs the same
    check first.
-7. **Run the notebooks** 01 → 05 with `config_path = "../config/<experiment>.yaml"`
-   in their first code cell. For a quick first pass set
+7. **Run the notebooks** 01 → 05 of the analysis folder, with
+   `config_path = "myeloid.yaml"` in their first code cell. For a quick first pass set
    `import.max_events_per_sample: 20000`. After notebook 01, check that:
    - the concordance table has no `differs` or `no FlowJo count` gates (or
      you understand why);
@@ -406,6 +416,57 @@ fig = px.plot_population_heatmap(prof)
    - Benjamini–Hochberg adjustment is applied within each FlowJo group.
    - Notebooks 02–05 warn if the results in `results_dir` were made from
      another workspace (or an older version of it): rerun from notebook 01.
+
+### Organising many analyses
+
+Keep three things in three separate places, none inside another:
+
+| | where | what is in it |
+|---|---|---|
+| **Code** | the facsverse folder (this repository) | installed once with `pip install -e .`; never holds data or analyses |
+| **Raw data** | wherever they are now | `.wsp` + FCS files, untouched and never copied |
+| **Analyses** | any folder you choose | one folder per analysis: its YAML, its own copy of the 5 notebooks, its results |
+
+```
+Z:\...\FlowData\2023-05_EAE\               raw data (as they are)
+    EAE.wsp
+    FCS\...
+Z:\...\Analyses\2023-05_EAE\               analyses (anywhere you like)
+    myeloid\
+        myeloid.yaml                       paths.wsp / fcs_dir -> the raw data; results_dir: results
+        01_wsp_to_anndata.ipynb ... 05_differential_abundance.ipynb
+                                           first cell: config_path = "myeloid.yaml"
+        results\                           h5ad files, tables, figures of this analysis
+    BM_followup\                           a second analysis of the same experiment
+```
+
+* **Notebooks run from any folder.** facsverse is installed, so `import facsverse`
+  works everywhere, and `config_path` is the only line of a notebook that says
+  where its files are.
+* **Customise freely.** Each analysis has its own copy of the notebooks and the
+  YAML, so changes stay in that analysis. New analyses start from the clean
+  notebooks in `notebooks/`.
+* **The code is shared.** `git pull` or a change in `src/facsverse` applies to
+  every analysis the next time it runs. Write the code version used into the
+  analysis folder, e.g.
+  `git -C <facsverse folder> rev-parse --short HEAD > facsverse_commit.txt`.
+
+**A follow-up analysis from a subset.** To continue with part of an existing
+import (e.g. only the bone marrow), without importing again, replace the import
+in the follow-up's notebook 01 with:
+
+```python
+cfg = fv.load_config(config_path)
+adata = fv.read_h5ad(r"Z:\...\Analyses\2023-05_EAE\myeloid\results\adata_all.h5ad")
+adata = adata[adata.obs["wsp_group"].isin(["BM"])].copy()   # any obs column: Group, MouseID, ...
+fv.write_h5ad(adata, cfg.h5ad_all)                           # this analysis's results/adata_all.h5ad
+```
+
+Then run notebooks 02 → 05 as usual. The follow-up YAML must point to the same
+`.wsp` (notebooks 02–05 check it), and `analysis.groups` may only list groups
+kept in the subset. Its `import` section is not used: the import settings are
+those of the original analysis. To look at one group only, setting
+`analysis.groups: [BM]` without writing a subset also works.
 
 ---
 
@@ -514,7 +575,7 @@ Categories you do not name keep their automatic colour.
 │   ├── clustering.py         KMeans, FlowSOM, Leiden, comparison with gates
 │   ├── abundance.py          frequencies and statistics
 │   └── plotting/             style + gating / qc / embedding / expression / abundance figures
-├── notebooks/                01 → 05 (generated by tools/build_notebooks.py)
+├── notebooks/                01 → 05 (generated by tools/build_notebooks.py; copy them into each analysis folder)
 ├── tools/                    build_notebooks.py, download_data.py, package_data.py, lock_requirements.py, collect_figures.py
 ├── docs/guide/               user guide and developer reference (PDF + Markdown source)
 ├── tests/                    pytest (unit, integration, notebook smoke test; synthetic data built on the fly)

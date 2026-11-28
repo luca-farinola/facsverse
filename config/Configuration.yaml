@@ -5,10 +5,13 @@
 #     python tools/download_data.py
 # The notebooks use this file by default.
 #
-# Your own experiment: copy this file to config/<experiment>.yaml, edit the
-# lines marked  <-- , check it with
-#     facsverse check --config config/<experiment>.yaml
-# and set config_path in the first code cell of each notebook.
+# Your own experiment: make an analysis folder outside the facsverse folder,
+# copy this file and the 5 notebooks into it, rename this file (e.g.
+# myeloid.yaml), edit the lines marked  <--  (results_dir: results keeps the
+# results in the analysis folder), check it with
+#     facsverse check --config myeloid.yaml
+# and set config_path = "myeloid.yaml" in the first code cell of each notebook.
+# Relative paths below are relative to the folder of this file.
 # Every key and its default is documented in ANALYSIS_SPEC.md §2.
 # =====================================================================
 

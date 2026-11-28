@@ -1,6 +1,6 @@
 """Check a config and its workspace before the (long) import.
 
-    facsverse check --config config/my_experiment.yaml
+    facsverse check --config myeloid.yaml
 
 reads only the workspace XML, the list of FCS files and the optional sample
 sheet, so it takes seconds. It reports **problems** (the import or a later
