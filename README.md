@@ -290,6 +290,21 @@ stats = abundance.compare_groups(freq, "Group", within="wsp_group", test=cfg.ana
 <p align="center"><img src="docs/figures/composition_flowjo_population.png" width="85%"></p>
 <p align="center"><img src="docs/figures/abundance_flowjo_population.png" width="85%"></p>
 
+**One population across mice.** For any gate or cluster, compare its marker
+profile between mice. Each row is one mouse in one tissue, and each column is
+the median of a marker over that mouse's cells in the population, z-scored
+across rows. The heatmap therefore shows how mice **differ**, not which
+markers are bright. The dendrogram groups mice with similar profiles, and the
+bars give the number of cells behind each row.
+
+```python
+from facsverse.plotting import expression as px
+prof = qc.population_profile(cells, "CD115-", key="flowjo_population", markers=markers,
+                             sample_unit="MouseID", compare_by="Group")
+fig = px.plot_population_heatmap(prof)
+```
+<p align="center"><img src="docs/figures/population_heatmap_CD115-.png" width="85%"></p>
+
 > The replicate is the **mouse**, not the cell. With 2 mice per condition,
 > results are descriptive: the smallest possible Mann–Whitney p value with
 > 2 vs 2 is 0.33. Every such result is flagged `low_n`.
