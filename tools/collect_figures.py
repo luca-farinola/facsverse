@@ -25,7 +25,6 @@ FIGURES = {
     "sample_pca_all_groups": "02_qc/sample_pca_all_groups.png",
     "umap_metadata": "03_dr/umap_metadata.png",
     "umap_markers": "03_dr/umap_markers.png",
-    "phate_metadata": "03_dr/phate_metadata.png",
     "heatmap_flowsom": "04_clustering/heatmap_flowsom.png",
     "confusion_flowsom_vs_flowjo": "04_clustering/confusion_flowsom_vs_flowjo.png",
     "composition_flowjo_population": "05_abundance/composition_flowjo_population.png",
